@@ -47,14 +47,36 @@ public final class LiveCaptionsService: NSObject, NSXPCListenerDelegate {
 final class LiveCaptionsServiceSession: NSObject, LiveCaptionsServiceXPC {
     weak var connection: NSXPCConnection?
     private let sandboxed: Bool
-    private let streams = CaptionStreams { try CaptionModels(recognizer: $0, voiceDetector: $1, threads: $2) }
+    private let streams: CaptionStreams
+    private let wireAdapter: CaptionStreamsWireAdapter
 
     init(sandboxed: Bool) {
         self.sandboxed = sandboxed
+        let streams = CaptionStreams { try CaptionModels(recognizer: $0, voiceDetector: $1, threads: $2) }
+        self.streams = streams
+        self.wireAdapter = CaptionStreamsWireAdapter(streams: streams)
     }
 
     func ping(reply: @escaping (Bool) -> Void) {
         reply(sandboxed)
+    }
+
+    func handleMessage(_ packet: Data, reply: @escaping (Data) -> Void) {
+        guard sandboxed else {
+            reply(LiveCaptionsWire.encodeRejected(operation: .close, id: 0))
+            return
+        }
+        if let (id, request) = LiveCaptionsWire.decodeRequest(packet), case .load = request {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self else {
+                    reply(LiveCaptionsWire.encodeRejected(operation: .load, id: id))
+                    return
+                }
+                self.wireAdapter.handle(packet, emitEvent: { [weak self] event in self?.deliverEvent(event) }, reply: reply)
+            }
+            return
+        }
+        wireAdapter.handle(packet, emitEvent: { [weak self] event in self?.deliverEvent(event) }, reply: reply)
     }
 
     func load(_ recognizer: FileHandle, voiceDetector: FileHandle, threads: Int32, reply: @escaping (String?, [String]) -> Void) {
@@ -67,7 +89,12 @@ final class LiveCaptionsServiceSession: NSObject, LiveCaptionsServiceXPC {
                 reply("the model file can't be read", [])
                 return
             }
-            self.streams.load(recognizer: asr, voiceDetector: vad, threads: threads, reply: reply)
+            self.streams.load(recognizer: asr, voiceDetector: vad, threads: threads) { [weak self] error, languages in
+                if error == nil {
+                    self?.wireAdapter.resetTokens()
+                }
+                reply(error, languages)
+            }
         }
     }
 
@@ -94,7 +121,7 @@ final class LiveCaptionsServiceSession: NSObject, LiveCaptionsServiceXPC {
     }
 
     func closeAll() {
-        streams.closeAll()
+        wireAdapter.closeAll()
     }
 
     private func deliver(_ stream: Int64, json: Data) {
@@ -102,6 +129,13 @@ final class LiveCaptionsServiceSession: NSObject, LiveCaptionsServiceXPC {
             return
         }
         client.events(stream, json: json)
+    }
+
+    private func deliverEvent(_ packet: Data) {
+        guard !packet.isEmpty, let client = connection?.remoteObjectProxy as? LiveCaptionsClientXPC else {
+            return
+        }
+        client.handleEvent?(packet)
     }
 
     static func read(_ handle: FileHandle, limit: Int) -> [UInt8]? {

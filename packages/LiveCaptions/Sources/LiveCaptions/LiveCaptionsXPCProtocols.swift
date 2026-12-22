@@ -9,10 +9,12 @@ import Foundation
     func decodeOrdered(_ stream: Int64, samples: Data, reply: @escaping (Data?) -> Void)
     func finishOrdered(_ stream: Int64, reply: @escaping (Data?) -> Void)
     func close(_ stream: Int64, reply: @escaping () -> Void)
+    @objc optional func handleMessage(_ packet: Data, reply: @escaping (Data) -> Void)
 }
 
 @objc public protocol LiveCaptionsClientXPC {
     func events(_ stream: Int64, json: Data)
+    @objc optional func handleEvent(_ packet: Data)
 }
 
 extension LiveCaptionsXPCInterface {
