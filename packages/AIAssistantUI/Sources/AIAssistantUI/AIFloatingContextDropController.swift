@@ -1,9 +1,9 @@
-import Cocoa; import PlatformServices
+import Foundation; import PlatformServices
 import LoomUI
 
 final class AIFloatingContextDropController {
     var onDetach: (() -> Void)?
-    var onDockedWindowMoved: ((NSWindow) -> Void)?
+    var onDockedWindowMoved: ((PlatformWindow) -> Void)?
     private var attachedTarget: AssistantDropTarget?
     private var windowObservers: [NSObjectProtocol] = []
 
@@ -30,7 +30,7 @@ final class AIFloatingContextDropController {
         onDetach?()
     }
 
-    static func dockedBubbleCenter(for windowFrame: NSRect, in overlayBounds: NSRect, bubbleSize: NSSize, margin: CGFloat = 18) -> CGPoint {
+    static func dockedBubbleCenter(for windowFrame: CGRect, in overlayBounds: CGRect, bubbleSize: CGSize, margin: CGFloat = 18) -> CGPoint {
         let halfW = bubbleSize.width / 2
         let halfH = bubbleSize.height / 2
         let desiredX = windowFrame.maxX - margin - halfW
@@ -45,7 +45,7 @@ final class AIFloatingContextDropController {
         )
     }
 
-    private func observe(_ window: NSWindow) {
+    private func observe(_ window: PlatformWindow) {
         let center = NotificationCenter.default
         let changes = [Platform.current.application.notification(.windowDidMove), Platform.current.application.notification(.windowDidResize)].map { name in
             center.addObserver(forName: name, object: window, queue: .main) { [weak self, weak window] _ in

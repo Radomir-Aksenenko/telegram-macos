@@ -306,6 +306,7 @@ public final class AIFloatingAssistant {
         AIDuckDictationReporter.shared.onCue = { AIFloatingAssistant.deliverDuckCue($0) }
         _ = AIFloatingAssistant.availability
         contextDropController.onDockedWindowMoved = { [weak self] docked in
+            guard let docked = docked as? NSWindow else { return }
             self?.syncPositionToDockedWindow(docked)
         }
         contextDropController.onDetach = { [weak self] in

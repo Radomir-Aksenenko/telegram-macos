@@ -1,5 +1,4 @@
 import AppKit
-import ImageIO
 import PlatformMacSystem
 import PlatformServices
 import WebKit

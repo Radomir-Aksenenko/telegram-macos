@@ -136,7 +136,7 @@ final class AIFloatingContextDropTests: XCTestCase {
         let controller = AIFloatingContextDropController()
         var moved: [NSWindow] = []
         var detached = 0
-        controller.onDockedWindowMoved = { moved.append($0) }
+        controller.onDockedWindowMoved = { if let window = $0 as? NSWindow { moved.append(window) } }
         controller.onDetach = { detached += 1 }
         let notifications = NotificationCenter.default
 
