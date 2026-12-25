@@ -1,0 +1,76 @@
+name: Verify PortableTextFlow on Windows and Linux
+
+'on':
+  push:
+    branches: [ci/verify-portable-flow]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-portable-flow-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.repository == 'Radomir-Aksenenko/telegram-macos'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true && git config --global url."https://github.com/".insteadOf "git@github.com:"
+      - name: Checkout exact PR commit
+        run: |
+          set -euo pipefail
+          git init --quiet .
+          git remote add origin https://github.com/Radomir-Aksenenko/telegram-macos.git
+          git fetch --quiet --depth=1 --no-tags origin ad9e157850c2775d5971671dd3973e521a7c6fa2
+          git checkout -q --detach FETCH_HEAD
+          echo "TESTED_COMMIT=$(git rev-parse HEAD)"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm
+      - name: Stage engine and test SharedCore + RichTextEditorViews
+        run: |
+          set -euo pipefail
+          PY=""
+          for cand in python3 python; do
+            p="$(command -v "$cand" 2>/dev/null || true)"
+            if [ -n "$p" ] && [[ "$p" != *WindowsApps* ]]; then PY="$p"; break; fi
+          done
+          if [ -z "$PY" ]; then
+            PY="$(find /c/hostedtoolcache/windows/Python "$LOCALAPPDATA/Programs/Python" -maxdepth 3 -name python.exe 2>/dev/null | head -n 1 || true)"
+          fi
+          [ -n "$PY" ] || { echo "python not found"; exit 1; }
+          engine="$("$PY" -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          "$PY" -B tools/engine/stage.py "$engine"
+          export TELEGRAM_ENGINE="$engine"
+          rm -rf "$engine/cache"/lean-*
+          (cd "$engine" && cargo build --release --manifest-path native/Cargo.toml)
+          F=""
+          [ "$RUNNER_OS" = Windows ] && F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          echo "=== TEST RichTextEditorViews ==="
+          swift test --package-path packages/RichTextEditorViews --scratch-path .build/p-RichTextEditorViews $F
+          echo "=== TEST SharedCore ==="
+          swift test --package-path packages/SharedCore --scratch-path .build/p-SharedCore $F
+          "$PY" -B tools/lint-portable --ci
+          "$PY" -B tools/lint-platform --ci
+          if [ -f tools/lint-swift-size ]; then "$PY" -B tools/lint-swift-size --ci || "$PY" -B tools/lint-swift-size; fi
