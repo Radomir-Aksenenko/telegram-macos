@@ -1,0 +1,100 @@
+name: Diag Win 3pkg (#3286)
+on:
+  push:
+    branches: [ci/diag-win-3pkg]
+permissions:
+  contents: read
+concurrency:
+  group: diag-win-3pkg-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  diag:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+      - name: Test Svg (with iterative SvgPainter)
+        run: |
+          set +e +o pipefail
+          F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          swift build --build-tests --package-path packages/Svg --scratch-path .build/pw-Svg $F > b-Svg.log 2>&1; br=$?
+          echo "SVG BUILD=$br"
+          [ $br -ne 0 ] && tail -n 80 b-Svg.log
+          if [ $br -eq 0 ]; then
+            timeout 300 swift test --skip-build --package-path packages/Svg --scratch-path .build/pw-Svg $F > t-Svg.log 2>&1; tr=$?
+            echo "SVG TEST=$tr"
+            cat t-Svg.log | tail -n 120
+          fi
+      - name: Diagnose BoundedInflate NTFS ACLs
+        run: |
+          set +e +o pipefail
+          echo "=== WHOAMI ==="
+          whoami /all
+          echo "=== ICACLS DENY TEST ==="
+          D="$(mktemp -d)"
+          DW="$(cygpath -w "$D")"
+          mkdir -p "$D/Documents/closed"
+          echo "secret" > "$D/Documents/closed/2.txt"
+          icacls "$DW\\Documents\\closed"
+          icacls "$DW\\Documents\\closed" /deny '*S-1-1-0:(RD)' /L
+          echo "rc=$?"
+          icacls "$DW\\Documents\\closed"
+          ls -la "$D/Documents/closed" 2>&1 || true
+          echo "ls_rc=$?"
+          powershell -NoProfile -Command "[System.IO.Directory]::GetFileSystemEntries('$DW\\Documents\\closed')" 2>&1 || true
+          echo "dotnet_rc=$?"
+          python3 -c "import os,sys; print(os.listdir(sys.argv[1]))" "$DW\\Documents\\closed" 2>&1 || true
+          echo "py_rc=$?"
+          swift -e 'import Foundation; let p = CommandLine.arguments[1]; print("FM:", try? FileManager.default.contentsOfDirectory(atPath: p)); do { print("FM_TRY:", try FileManager.default.contentsOfDirectory(atPath: p)) } catch { print("FM_ERR:", error) }' "$DW\\Documents\\closed" 2>&1 || true
+          icacls "$DW\\Documents\\closed" /remove:d '*S-1-1-0' /L
+          echo "=== CHECK BUILTIN DENY TEST ==="
+          mkdir -p "$D/Documents/closed2"
+          echo "secret" > "$D/Documents/closed2/2.txt"
+          SID=$(whoami /user /fo csv /nh | cut -d',' -f2 | tr -d '"\r')
+          echo "USER SID=$SID"
+          icacls "$DW\\Documents\\closed2" /deny "*${SID}:(RD)" /L
+          powershell -NoProfile -Command "[System.IO.Directory]::GetFileSystemEntries('$DW\\Documents\\closed2')" 2>&1 || true
+          swift -e 'import Foundation; let p = CommandLine.arguments[1]; do { print("FM2_TRY:", try FileManager.default.contentsOfDirectory(atPath: p)) } catch { print("FM2_ERR:", error) }' "$DW\\Documents\\closed2" 2>&1 || true
+          icacls "$DW\\Documents\\closed2" /remove:d "*${SID}" /L
+          rm -rf "$D"
+      - name: Diagnose DocumentXPC SwiftMath resources
+        run: |
+          set +e +o pipefail
+          F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          swift build --build-tests --package-path packages/DocumentXPC --scratch-path .build/pw-DocumentXPC $F > b-Doc.log 2>&1; br=$?
+          echo "DOC BUILD=$br"
+          [ $br -ne 0 ] && tail -n 60 b-Doc.log
+          echo "=== FIND SwiftMath in .build/pw-DocumentXPC ==="
+          find .build/pw-DocumentXPC -iname '*SwiftMath*' -maxdepth 6
+          echo "=== LS Products/Debug-windows-x86_64 ==="
+          ls -la .build/pw-DocumentXPC/out/Products/Debug-windows-x86_64/ | head -n 100
+          echo "=== FIND .resources / .bundle ==="
+          find .build/pw-DocumentXPC -maxdepth 6 \( -iname '*.resources' -o -iname '*.bundle' \)
