@@ -25,30 +25,7 @@ let studioCoreTests: Target = .testTarget(name: "StudioCoreTests", dependencies:
     .product(name: "LoomUI", package: "Loom")
 ])
 
-let package: Package
-if portableOnly {
-package = Package(
-    name: "AssistantStudio",
-    dependencies: [
-        .package(name: "Loom", path: "../Loom"),
-        .package(name: "LoomStore", path: "../LoomStore"),
-        .package(name: "LoomTelegramAPI", path: "../LoomTelegramAPI"),
-        .package(name: "PlatformServices", path: "../PlatformServices")
-    ],
-    targets: [
-        studioCore,
-        studioCoreTests,
-        .target(
-            name: "AssistantStudio",
-            path: "Sources/AssistantStudio/Portable"),
-        .testTarget(
-            name: "AssistantStudioTests",
-            dependencies: ["AssistantStudio"],
-            path: "Tests/AssistantStudioTests/Portable"),
-    ]
-)
-} else {
-package = Package(
+let package = Package(
     name: "AssistantStudio",
     platforms: [.macOS(.v10_13)],
     products: [
@@ -57,7 +34,6 @@ package = Package(
     ],
     dependencies: [
         .package(name: "PlatformServices", path: "../PlatformServices"),
-        .package(name: "PlatformMac", path: "../PlatformMac"),
         .package(path: "../Loom"),
         .package(path: "../LoomStore"),
         .package(path: "../LoomPlugins"),
@@ -65,7 +41,7 @@ package = Package(
         .package(path: "../LoomWidgets"),
         .package(path: "../LoomTelegramAPI"),
         .package(name: "LoomTelegram", path: "../LoomTelegram")
-    ],
+    ] + (portableOnly ? [] : [.package(name: "PlatformMac", path: "../PlatformMac")]),
     targets: [
         studioCore,
         studioCoreTests,
@@ -96,7 +72,6 @@ package = Package(
         ]),
         .executableTarget(name: "AssistantStudioGuide", dependencies: ["AssistantStudio"]),
         .testTarget(name: "AssistantStudioTests", dependencies: [
-            .product(name: "LoomAssetServer", package: "Loom"),
             "AssistantStudio",
             "AssistantStudioEditor",
             "StudioCore",
@@ -110,9 +85,18 @@ package = Package(
             .product(name: "LoomStore", package: "LoomStore"),
             .product(name: "LoomTelegramAPI", package: "LoomTelegramAPI"),
             .product(name: "LoomTelegram", package: "LoomTelegram"),
-            .product(name: "PlatformMac", package: "PlatformMac"),
             .product(name: "PlatformServices", package: "PlatformServices")
-        ])
+        ] + (portableOnly ? [] : [
+            .product(name: "LoomAssetServer", package: "Loom"),
+            .product(name: "PlatformMac", package: "PlatformMac"),
+        ]),
+        exclude: portableOnly ? [
+            "DeveloperBubbleDropTests.swift",
+            "DeveloperManifestPreparationTests.swift",
+            "DeveloperPanelUITests.swift",
+            "DeveloperSessionTests.swift",
+            "FailureTests.swift",
+            "StudioHarness.swift",
+        ] : [])
     ]
 )
-}

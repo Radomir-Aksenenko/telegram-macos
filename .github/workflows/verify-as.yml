@@ -1,0 +1,70 @@
+name: Verify AssistantStudio whole
+on:
+  push:
+    branches: [ci/verify-as-whole]
+permissions:
+  contents: read
+concurrency:
+  group: verify-as-whole-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+      - name: Build and Test AssistantStudio
+        run: |
+          set +e +o pipefail
+          [ "$RUNNER_OS" = Windows ] && F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          P="packages/AssistantStudio"
+          S=".build/p-AS"
+          swift build --build-tests --package-path "$P" --scratch-path "$S" $F > build.log 2>&1; r=$?
+          sed 's/\x1b\[[0-9;]*m//g' build.log | grep -aE "error:|Build complete" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT BUILD /" | head -80
+          echo "FACT BUILD_EXIT=$r"
+          if [ $r != 0 ]; then
+            echo "--- tail ---"
+            tail -40 build.log | cut -c1-400
+            exit 1
+          fi
+          bad=0
+          for c in $(swift test list --skip-build --package-path "$P" --scratch-path "$S" $F 2>/dev/null | tr -d '\r' | grep -oE "^[A-Za-z]+\.[A-Za-z0-9]+" | sort -u); do
+            timeout 300 swift test --skip-build --package-path "$P" --scratch-path "$S" $F --filter "$c/" > one.log 2>&1; tr=$?
+            echo "FACT CLASS $c exit=$tr $(grep -aoE "Executed [1-9][0-9]* tests?, with.*failures?|Test run with [1-9].*" one.log | sort -u | tr '\n' ';')"
+            [ $tr = 0 ] || { grep -aE "error:|Fatal|crashed|failed" one.log | cut -c1-400 | tail -20 | sed "s/^/FACT    /"; bad=1; }
+          done
+          exit $bad
