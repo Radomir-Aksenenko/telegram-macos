@@ -30,7 +30,7 @@ final class GroupCallStatusBar: LoomRuntimeDelegate {
         guard let width = atlas.runtime.value(of: "frameWidth")?.asDouble,
               let height = atlas.runtime.value(of: "frameHeight")?.asDouble,
               let count = atlas.runtime.value(of: "frameCount")?.asInt, count > 0 else { return [] }
-        atlas.frame = NSRect(x: 0, y: 0, width: width * Double(count), height: height)
+        atlas.frame = CGRect(x: 0, y: 0, width: width * Double(count), height: height)
         atlas.updateNow()
         guard let image = atlas.snapshotImage(scale: System.backingScale), image.width.isMultiple(of: count) else { return [] }
         let frameWidth = image.width / count

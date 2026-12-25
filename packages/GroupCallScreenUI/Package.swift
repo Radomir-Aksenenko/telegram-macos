@@ -7,9 +7,10 @@ let portableOnly = Context.environment["LOOM_PORTABLE"] == "1"
 #else
 let portableOnly = true
 #endif
+let hasEngine = Context.environment["TELEGRAM_ENGINE"]?.isEmpty == false
 
 let package: Package
-if portableOnly {
+if portableOnly && !hasEngine {
 package = Package(
     name: "GroupCallScreenUI",
     dependencies: [.package(name: "PlatformServices", path: "../PlatformServices")],
@@ -25,6 +26,9 @@ package = Package(
     ]
 )
 } else {
+let macDeps: [(String, String)] = portableOnly ? [] : [
+    ("TgVoipWebrtc", "../../submodules/tgcalls"),
+]
 let deps: [(String, String)] = [
     ("AppAnalytics", "../AppAnalytics"),
     ("SharedCore", "../SharedCore"),
@@ -41,8 +45,11 @@ let deps: [(String, String)] = [
     ("OnDeviceSpeech", "../OnDeviceSpeech"),
     ("InputDataUI", "../InputDataUI"),
     ("FeatureNavigation", "../FeatureNavigation"),
-    ("TgVoipWebrtc", "../../submodules/tgcalls"),
-]
+] + macDeps
+let macPackages: [Package.Dependency] = portableOnly ? [] : [.package(name: "LoomAppKit", path: "../LoomAppKit")]
+let macSwiftSettings: [SwiftSetting] = portableOnly ? [] : [.unsafeFlags(["-Xcc", "-DWEBRTC_MAC=1"])]
+let macTestDeps: [Target.Dependency] = portableOnly ? [] : [.product(name: "LoomAppKit", package: "LoomAppKit")]
+let macTestExcludes: [String] = portableOnly ? ["GroupVideoCoverageTests.swift", "PushToTalk/PushToTalkReleaseTests.swift"] : []
 
 package = Package(
     name: "GroupCallScreenUI",
@@ -53,8 +60,8 @@ package = Package(
     dependencies: [
         .package(path: "../ChatModeTypes"),
         .package(name: "Loom", path: "../Loom"),
-        .package(name: "LoomTelegram", path: "../LoomTelegram"), .package(name: "InputView", path: "../InputView"), .package(name: "PlatformServices", path: "../PlatformServices"), .package(name: "LoomAppKit", path: "../LoomAppKit"),
-    ] + deps.map { .package(name: $0.0, path: $0.1) },
+        .package(name: "LoomTelegram", path: "../LoomTelegram"), .package(name: "InputView", path: "../InputView"), .package(name: "PlatformServices", path: "../PlatformServices"),
+    ] + macPackages + deps.map { .package(name: $0.0, path: $0.1) },
     targets: [
         .target(
             name: "GroupCallScreenUI",
@@ -67,7 +74,8 @@ package = Package(
             ] + deps.map { .product(name: $0.0, package: $0.0, condition: nil) },
             path: "Sources/GroupCallScreenUI",
             exclude: ["Loom"],
-            swiftSettings: [.unsafeFlags(["-Xcc", "-DWEBRTC_MAC=1"])], plugins: [.plugin(name: "LoomScreensPlugin", package: "LoomTelegram")]),
+            swiftSettings: macSwiftSettings,
+            plugins: [.plugin(name: "LoomScreensPlugin", package: "LoomTelegram")]),
         .testTarget(
             name: "GroupCallScreenUITests",
             dependencies: [
@@ -85,8 +93,9 @@ package = Package(
                 .product(name: "LoomCore", package: "Loom"),
                 .product(name: "LoomCompiler", package: "Loom"),
                 .product(name: "LoomTelegram", package: "LoomTelegram"),
-                .product(name: "LoomUI", package: "Loom"), .product(name: "LoomAppKit", package: "LoomAppKit"),
-            ]),
+                .product(name: "LoomUI", package: "Loom"),
+            ] + macTestDeps,
+            exclude: macTestExcludes),
     ]
 )
 }

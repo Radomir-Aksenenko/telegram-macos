@@ -22,7 +22,6 @@ import TelegramMediaImages
 import TelegramMedia
 import TelegramTheme
 import TelegramUtils
-import TgVoipWebrtc
 
 private final class GroupCallImageSource: LoomImageSource {
     private let avatars: any LoomPeerAvatarSource
@@ -171,7 +170,7 @@ public final class GroupCallLoomSession: GroupCallRoom, LoomScreenLibrary {
     public func attach(_ screen: LoomScreenController) {
         screen.onPublish = { [weak self] in self?.publish($0) }
         screen.onStateUpdate = { [weak self] in self?.updateControlsAfterLayout() }
-        screen.insets = NSEdgeInsets()
+        screen.insets = .init()
         screen._frameRect = CGRect(origin: .zero, size: size)
         screen.loadViewIfNeeded()
         if let view = screen.loomView { attach(view) }

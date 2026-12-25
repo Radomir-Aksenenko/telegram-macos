@@ -12,7 +12,6 @@ import InputDataUI
 import InputView
 import LoomUI
 import TelegramUtils
-import TgVoipWebrtc
 
 public extension AppAction where Input == (LoomNavigationHost, PeerId), Output == Void {
     static var groupCallPushPeerInfo: Self { .init("groupCall.pushPeerInfo") }
