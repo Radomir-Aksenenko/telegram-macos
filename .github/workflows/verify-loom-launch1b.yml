@@ -1,0 +1,43 @@
+name: Verify Loom launch1b
+
+on:
+  push:
+    branches:
+      - ci/verify-loom-launch1b
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Clone Loom launch/unify-content-anchor
+        run: |
+          git clone --depth 5 --branch launch/unify-content-anchor https://github.com/Radomir-Aksenenko/Loom.git loom
+      - name: Import Swift keys
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Verify unsafe-diff and diff check
+        working-directory: loom
+        run: |
+          bash scripts/unsafe-diff.sh HEAD~1
+          git diff --check HEAD~1..HEAD
+      - name: Run LoomUIPortableTests for InteractionContentAnchor
+        working-directory: loom
+        run: |
+          LOOM_PORTABLE=1 swift test -j 4 -Xswiftc -gnone --filter "DocumentModalLifecycle|HostViewMember|ModalContextPolicy|PortableLoomView|PortableViewPicture"
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - name: Clone Loom launch/unify-content-anchor
+        run: |
+          git clone --depth 5 --branch launch/unify-content-anchor https://github.com/Radomir-Aksenenko/Loom.git loom
+      - name: Select Xcode 26.2 if present
+        run: |
+          if [ -d /Applications/Xcode_26.2.app ]; then sudo xcode-select --switch /Applications/Xcode_26.2.app; fi
+          swift --version
+      - name: Build LoomUI on macOS
+        working-directory: loom
+        run: |
+          swift build --target LoomUI -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
