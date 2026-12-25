@@ -1,0 +1,100 @@
+name: Verify Whale Wiring
+on:
+  push:
+    branches: [ci/verify-whale-wiring]
+permissions:
+  contents: read
+concurrency:
+  group: verify-whale-wiring-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q zlib1g-dev libsqlite3-dev libasound2-dev nasm
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness third-party/widget-sandbox third-party/twidget submodules/BuildConfig submodules/tgcalls submodules/tlottie && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - name: Engine
+        run: |
+          PY=python3; command -v python3 >/dev/null || PY=python
+          engine="$($PY -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          "$PY" -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: Build and Test Packages
+        run: |
+          set +e +o pipefail
+          [ "$RUNNER_OS" = Windows ] && F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          bad=0
+          for P in packages/InstantPageRendering packages/AppWiring; do
+            S=".build/p-$(basename $P)"
+            ok=0
+            for n in 1 2; do
+              swift build --build-tests --package-path "$P" --scratch-path "$S" $F > build.log 2>&1; r=$?
+              sed 's/\x1b\[[0-9;]*m//g' build.log | grep -aE "error:|Build complete" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT BUILD $P $n /" | head -60
+              [ $r = 0 ] && ok=1 && break
+            done
+            if [ $ok = 0 ]; then
+              echo "FACT RESULT $P BUILD_FAILED"
+              tail -80 build.log | cut -c1-400
+              bad=1
+              continue
+            fi
+            for c in $(swift test list --skip-build --package-path "$P" --scratch-path "$S" $F 2>/dev/null | tr -d '\r' | grep -oE "^[A-Za-z]+\.[A-Za-z0-9]+" | sort -u); do
+              timeout 300 swift test --skip-build --package-path "$P" --scratch-path "$S" $F --filter "$c/" > one.log 2>&1; r=$?
+              echo "FACT CLASS $P/$c exit=$r $(grep -aoE "Executed [1-9][0-9]* tests?, with.*failures?|Test run with [1-9].*" one.log | sort -u | tr '\n' ';')"
+              [ $r = 0 ] || { grep -aE "error:|Fatal|crashed|failed" one.log | cut -c1-400 | tail -20 | sed "s/^/FACT    /"; bad=1; }
+            done
+          done
+          swift build --package-path packages/TelegramHost --scratch-path .build/p-TelegramHost --target TelegramStart $F > host.log 2>&1; hr=$?
+          echo "FACT BUILD TelegramStart exit=$hr"
+          [ $hr = 0 ] || { grep -aE "error:|Build complete" host.log | tail -40 | cut -c1-400; bad=1; }
+          if [ "$RUNNER_OS" = Linux ]; then
+            echo "::group::=== lints ==="
+            for l in lint-deps lint-portable lint-platform lint-platform-gates lint-screen-registrations; do
+              echo "--- $l ---"
+              python3 -B "tools/$l" --ci 2>&1 | tail -n 15 || bad=1
+            done
+            echo "--- lint-libraries ---"
+            python3 -B tools/lint-libraries --ci --base HEAD~2 2>&1 | tail -n 15 || bad=1
+            echo "::endgroup::"
+          fi
+          exit $bad
