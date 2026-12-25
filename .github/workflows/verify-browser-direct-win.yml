@@ -1,0 +1,81 @@
+name: verify-browser-direct-win
+on:
+  push:
+    branches: [ci/verify-browser-direct-win]
+permissions:
+  contents: read
+concurrency:
+  group: verify-browser-direct-win-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lint-deps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Radomir-Aksenenko/telegram-macos
+          ref: feat/browser-direct-backend
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Submodules
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+      - name: Run lint-deps
+        run: python3 -B tools/lint-deps --ci
+  windows-webappui:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Radomir-Aksenenko/telegram-macos
+          ref: feat/browser-direct-backend
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Sources
+        run: |
+          git config --global core.longpaths true
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - name: Stage Engine
+        run: |
+          engine="$RUNNER_TEMP/e"
+          python tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: Build and Test WebAppUI with TELEGRAM_ENGINE (Windows)
+        run: |
+          set +e
+          swift test --package-path packages/WebAppUI --scratch-path .build/e-WebAppUI -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH --disable-index-store > /tmp/test.log 2>&1
+          r=$?
+          echo "FACT WebAppUI-WIN EXIT=$r"
+          grep -aE "error:|Executed [0-9]+ tests?|Test run with|Test Suite '.*' (passed|failed)|fatal error|skipped|failed|BrowserHooksBackendTests" /tmp/test.log | sed "s/^/FACT [WebAppUI-WIN] /"
+          if [ $r != 0 ]; then
+            echo "--- tail /tmp/test.log ---"
+            tail -n 120 /tmp/test.log
+          fi
+          exit $r
