@@ -1,0 +1,44 @@
+name: Verify Svg + DocumentXPC on Linux
+on:
+  push:
+    branches: [ci/verify-linux-2pkg]
+permissions:
+  contents: read
+concurrency:
+  group: verify-linux-2pkg-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Sources & deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq zlib1g-dev libsqlite3-dev > /dev/null
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+      - name: Test Svg
+        run: swift test --package-path packages/Svg --scratch-path .build/pl-Svg
+      - name: Test DocumentXPC
+        run: swift test --package-path packages/DocumentXPC --scratch-path .build/pl-Doc
