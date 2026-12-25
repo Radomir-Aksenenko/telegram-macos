@@ -364,4 +364,17 @@ final class DocumentHTMLParserCoverageTests: XCTestCase {
         XCTAssertEqual(try text("a<br/>b"), "a\nb")
         XCTAssertEqual(try text("a<br><br>b"), "a\n\nb")
     }
+
+    func testOversizedAttributeDoesNotSuppressLaterAttributesOnSameTag() throws {
+        let longValue = String(repeating: "x", count: 8_193)
+        let longName = "data-" + String(repeating: "k", count: 65)
+        XCTAssertEqual(try text("<div data-pad=\"\(longValue)\" hidden>secret</div>"), "")
+        XCTAssertEqual(try text("<div data-pad=\"\(longValue)\" style=\"display:none\">secret</div>"), "")
+        XCTAssertEqual(try text("<div \(longName)=\"1\" hidden>secret</div>"), "")
+        let linked = try XCTUnwrap(DocumentHTMLParser.importText(data: Data("<a data-pad=\"\(longValue)\" href=\"https://example.com\">link</a>".utf8), sanitized: true))
+        XCTAssertEqual(linked.text, "link")
+        XCTAssertEqual(linked.runs.first?.link, "https://example.com")
+        let oversizedHref = try XCTUnwrap(DocumentHTMLParser.importText(data: Data("<a href=\"https://example.com/\(longValue)\">link</a>".utf8), sanitized: true))
+        XCTAssertNil(oversizedHref.runs.first?.link)
+    }
 }

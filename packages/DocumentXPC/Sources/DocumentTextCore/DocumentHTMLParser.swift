@@ -324,7 +324,6 @@ public enum DocumentHTMLParser {
         func readAttributes(_ tag: inout Tag) -> Bool {
             var css: String?
             var isHidden: Bool?
-            var isShort = true
             var cursor = tag.end
             func take(_ isPart: (UInt8) -> Bool) -> ArraySlice<UInt8> {
                 let start = cursor
@@ -342,7 +341,7 @@ public enum DocumentHTMLParser {
                 cursor += 1
                 _ = take { !isSpace($0) && $0 != UInt8(ascii: "/") && $0 != UInt8(ascii: ">") && $0 != UInt8(ascii: "=") }
                 let key = bytes[start ..< cursor]
-                isShort = isShort && key.count <= 64
+                var isShort = key.count <= 64
                 _ = take(isSpace)
                 var value = bytes[cursor ..< cursor]
                 if cursor < bytes.count, bytes[cursor] == UInt8(ascii: "=") {
