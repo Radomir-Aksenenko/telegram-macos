@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   macos-gpui-metal:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 25
     steps:
       - name: Clone gpui perf/gpui-memory-630-clean
