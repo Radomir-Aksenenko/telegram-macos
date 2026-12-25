@@ -1,0 +1,109 @@
+name: Verify telegram-macos #3885 TelegramMedia sub-hooks removal
+
+on:
+  push:
+    branches: [ci/verify-tg-whale-f40b]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-tg-whale-f40b
+  cancel-in-progress: true
+
+jobs:
+  ubuntu:
+    name: Ubuntu Lints + Swift Parse + TelegramMedia Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Clone Radomir-Aksenenko/telegram-macos cleanup/remove-media-subhooks
+        run: |
+          git clone --no-tags --depth 5 --branch cleanup/remove-media-subhooks https://github.com/Radomir-Aksenenko/telegram-macos.git repo
+          git -C repo log --oneline -n 3
+      - name: Check zero remaining sub-hook references and hygiene
+        working-directory: repo
+        run: |
+          if git grep -n -E "MediaFetchPolicyHooks|MediaFileSavingHooks|StickerPreviewHooks"; then
+            echo "Found leftover sub-hook reference!"
+            exit 1
+          fi
+          echo "OK: 0 sub-hook references remaining"
+          python3 - <<'PY'
+          import subprocess, sys
+          diff = subprocess.check_output(["git", "diff", "dac995bb6c3af7561ce08568edace8db0de8bb33..HEAD"], text=True)
+          bad = [l for l in diff.splitlines() if l.startswith("+") and not l.startswith("+++") and any(t in l for t in ("//", "/*", "unsafe", "#if canImport")) and "https://" not in l]
+          print(f"hygiene hits: {len(bad)}")
+          for l in bad: print(" ", l)
+          sys.exit(1 if bad else 0)
+          PY
+      - name: Compare repo linters (base vs head)
+        working-directory: repo
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, subprocess, sys
+
+          names = ["lint-swift-size", "lint-deps", "lint-libraries", "lint-platform", "lint-skin-coverage", "lint-skin-branches", "lint-native-ui", "lint-screen-registrations", "lint-portable"]
+          def run_all():
+              out = {}
+              for name in names:
+                  tool = pathlib.Path("tools") / name
+                  if not tool.exists():
+                      continue
+                  args = [str(tool), "--ci"] if name in ("lint-platform", "lint-portable") else [str(tool)]
+                  res = subprocess.run(args, capture_output=True, text=True)
+                  lines = [l for l in (res.stdout + "\n" + res.stderr).splitlines() if l.strip() and not re.match(r"Swift lines:|lint-deps: \d", l)]
+                  out[name] = (res.returncode, set(lines))
+              return out
+
+          head = run_all()
+          subprocess.check_call(["git", "checkout", "--quiet", "dac995bb6c3af7561ce08568edace8db0de8bb33"])
+          base = run_all()
+          subprocess.check_call(["git", "checkout", "--quiet", "-"])
+
+          failed = False
+          for name in sorted(head):
+              rc_h, lines_h = head[name]
+              rc_b, lines_b = base.get(name, (0, set()))
+              added = sorted(lines_h - lines_b)
+              print(f"{name}: base_rc={rc_b} head_rc={rc_h} new_lines={len(added)}")
+              for l in added[:20]:
+                  print("  NEW:", l)
+              if rc_h != 0 and added:
+                  failed = True
+          sys.exit(1 if failed else 0)
+          PY
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Swift syntax parse on all 9 modified files
+        working-directory: repo
+        run: |
+          swiftc -parse packages/ChatUI/Tests/ChatUITests/ChatMenuSelectionTests.swift packages/TelegramMedia/Sources/TelegramMediaUtils/MediaRenderHooks.swift packages/TelegramMedia/Sources/StickerPreview/StickerPreviewHandler.swift packages/TelegramMedia/Sources/MediaFetchPolicy/MediaFileSaving/StoreDownloadedMedia.swift packages/TelegramMedia/Sources/MediaFetchPolicy/MediaFetchPolicyHooks.swift packages/TelegramMedia/Sources/MediaFetchPolicy/LockdownFileActions.swift packages/TelegramMedia/Sources/MediaFetchPolicy/MediaFileSaving/FileSaveActions.swift packages/TelegramMedia/Sources/MediaFetchPolicy/FetchMediaUtils.swift packages/TelegramMedia/Sources/MediaFetchPolicy/MediaFetchStatus.swift
+          echo "OK: all 9 Swift files parsed cleanly"
+      - name: Run TelegramMedia portable tests on Ubuntu
+        working-directory: repo
+        env:
+          LOOM_PORTABLE: "1"
+        run: swift test --package-path packages/TelegramMedia
+
+  windows:
+    name: Windows TelegramMedia Portable Tests
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Clone Radomir-Aksenenko/telegram-macos cleanup/remove-media-subhooks
+        shell: bash
+        run: |
+          git clone --no-tags --depth 5 --branch cleanup/remove-media-subhooks https://github.com/Radomir-Aksenenko/telegram-macos.git repo
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Run TelegramMedia portable tests on Windows
+        working-directory: repo
+        shell: bash
+        env:
+          LOOM_PORTABLE: "1"
+        run: swift test --package-path packages/TelegramMedia
