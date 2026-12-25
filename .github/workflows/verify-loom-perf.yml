@@ -1,0 +1,112 @@
+name: Verify Loom perf branches (glass + physics3d)
+
+on:
+  push:
+    branches: [ci/verify-loom-perf]
+
+permissions:
+  contents: read
+
+jobs:
+  glass:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15-intel]
+    steps:
+      - name: Select Xcode 26.2 on macOS
+        if: runner.os == 'macOS'
+        run: sudo xcode-select --switch /Applications/Xcode_26.2.app || xcode-select -p
+      - name: Import Swift signing keys for Swiftly
+        if: runner.os == 'Linux'
+        shell: bash
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - name: Set up Swift 6.2.3
+        uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Checkout perf/glass-outline-flatten
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 2 --branch perf/glass-outline-flatten https://github.com/Radomir-Aksenenko/Loom.git loom
+          cd loom
+          git rev-parse HEAD
+          ./scripts/unsafe-diff.sh HEAD^
+          swift --version
+      - name: Build LoomCore, LoomUI, and test GlassOutlineGeometryTests
+        shell: bash
+        working-directory: loom
+        run: |
+          set -euo pipefail
+          flags=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
+          fi
+          swift build --target LoomCore "${flags[@]}"
+          swift build --target LoomUI "${flags[@]}"
+          swift test --filter GlassOutlineGeometryTests "${flags[@]}"
+      - name: Compile LoomDesktop on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        working-directory: loom/Devkit/desktop
+        run: |
+          set -euo pipefail
+          LOOM_HOST_CAPTURE=0 swift build --target LoomDesktop -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
+      - name: Install GPUI Linux deps and link LoomDesktop
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+          cd loom/Devkit/desktop
+          LOOM_HOST_CAPTURE=0 LOOM_HOST_AVX2=0 ./package.sh
+          cd dist
+          ./LoomDesktop/LoomDesktop --shot shot.png
+          test -s shot.png
+          echo "LOOM_DESKTOP_SHOT_OK $(wc -c < shot.png) bytes"
+
+  physics:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15-intel]
+    steps:
+      - name: Select Xcode 26.2 on macOS
+        if: runner.os == 'macOS'
+        run: sudo xcode-select --switch /Applications/Xcode_26.2.app || xcode-select -p
+      - name: Import Swift signing keys for Swiftly
+        if: runner.os == 'Linux'
+        shell: bash
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - name: Set up Swift 6.2.3
+        uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Checkout perf/physics3d-step
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 2 --branch perf/physics3d-step https://github.com/Radomir-Aksenenko/Loom.git loom
+          cd loom
+          git rev-parse HEAD
+          ./scripts/unsafe-diff.sh HEAD^
+          swift --version
+      - name: Build Loom3DPhysics and run Loom3DPhysicsTests
+        shell: bash
+        working-directory: loom
+        env:
+          LOOM_PORTABLE: '1'
+        run: |
+          set -euo pipefail
+          flags=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
+          fi
+          swift build --target Loom3DPhysics "${flags[@]}"
+          swift test --filter Loom3DPhysicsTests "${flags[@]}"
