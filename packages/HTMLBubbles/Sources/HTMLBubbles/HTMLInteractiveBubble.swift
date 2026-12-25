@@ -316,8 +316,12 @@ public final class HTMLInteractiveBubble: HTMLBubbleVisibility, HTMLBubbleRender
             ])
             return wheelRoute
         }, horizontalTarget: {
+            #if os(macOS)
             guard containsHorizontalScrollRegion(at: point), let host = renderer?.appKitView, let parent = host.superview else { return nil }
             return host.hitTest(parent.point(point, fromHost: nil))
+            #else
+            return nil
+            #endif
         }, deliver: { event, target in
             ((target ?? view.nextResponder) as? PlatformHost)?.deliver(event)
         })
