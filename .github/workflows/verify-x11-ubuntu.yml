@@ -1,0 +1,47 @@
+name: verify-x11-ubuntu
+on:
+  push:
+    branches:
+      - ci/verify-x11-ubuntu
+permissions:
+  contents: read
+jobs:
+  x11-ubuntu:
+    runs-on: ubuntu-24.04
+    container:
+      image: swift:6.4.4-noble
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Radomir-Aksenenko/telegram-macos
+          ref: 7024a1e80f5b4d1425dd3cd484ea8ac46931f999
+          fetch-depth: 1
+          sparse-checkout: |
+            packages/PlatformServices
+            packages/LinuxServices
+            packages/BoundedInflate
+            packages/PlatformIsolation
+          sparse-checkout-cone-mode: true
+      - name: Install X11 test dependencies
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth openbox x11-apps xdotool x11-utils x11-xserver-utils
+          swift --version
+          which Xvfb openbox xlogo xdotool xprop xrandr
+      - name: Verify commit SHA
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git log -n 1 --oneline
+      - name: Build and test PlatformServices X11 suites under Xvfb + openbox
+        run: |
+          xvfb-run -a -s "-screen 0 1280x720x24" bash -ec '
+            openbox --sm-disable >/tmp/openbox.log 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            sleep 1
+            swift test --package-path packages/PlatformServices --filter "LinuxX11DesktopTests|LinuxX11ScreenSharingTests|LinuxX11ShareServerTests|LinuxWindowInfoTests|LinuxScreensTests|LinuxApplicationTests"
+          '
+      - name: Build and test LinuxServices
+        if: ${{ !cancelled() }}
+        run: swift test --package-path packages/LinuxServices
