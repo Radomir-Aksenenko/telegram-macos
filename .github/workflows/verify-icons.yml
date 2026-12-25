@@ -1,0 +1,105 @@
+name: Verify PortableIcon in ImageDecodeProcessTests
+
+'on':
+  push:
+    branches: [ci/verify-icons]
+
+permissions: {}
+
+jobs:
+  package:
+    if: github.repository == 'Radomir-Aksenenko/telegram-macos'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Fetch the public packages and test tools
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing push SHA' }
+          git init --quiet .
+          git config core.longpaths true
+          git config core.autocrlf false
+          git remote add origin https://github.com/Radomir-Aksenenko/telegram-macos.git
+          git sparse-checkout set --no-cone '/packages/DocumentXPC/' '/packages/ImageDecodeXPC/' '/packages/PlatformIsolation/' '/packages/PlatformServices/' '/packages/BoundedInflate/' '/packages/Strings/' '/packages/Svg/' '/packages/SwiftMath/' '/packages/LoomTelegramAPI/' '/packages/LoomTelegram/' '/packages/UniqueGiftRenderer/' '/tools/test-linux-parsers' '/core-xprojects/loom-media/build.sh'
+          git fetch --no-tags --filter=blob:none --depth=1 origin $env:GITHUB_SHA
+          git checkout --detach FETCH_HEAD
+          $head = git rev-parse HEAD
+          if ($head -cne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+          $pin = git rev-parse HEAD:packages/Loom
+          git init -q packages/Loom
+          git -C packages/Loom config core.longpaths true
+          git -C packages/Loom config core.autocrlf false
+          git -C packages/Loom fetch --quiet --depth=1 --no-tags https://github.com/TelegramMessenger/Loom.git $pin
+          git -C packages/Loom checkout -q --detach FETCH_HEAD
+          Write-Host "Testing $head on $([Environment]::OSVersion.VersionString) with Loom $pin"
+
+      - name: Set up Swift 6.4.4 on Ubuntu
+        if: runner.os == 'Linux'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+
+      - name: Run ImageDecodeProcessTests and DocumentXPCTests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $python = if ($IsWindows) { (Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source } else { (Get-Command python3 -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source }
+          & $python --version
+          if ($IsWindows) {
+            $url = 'https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe'
+            $sha = 'EAD2FD8269437D2FBB993F076F05D04824A93B685F0D290D0CEDF4C35A51A525'
+            $installer = Join-Path $env:RUNNER_TEMP 'swift-6.4.4.exe'
+            Invoke-WebRequest -Uri $url -OutFile $installer
+            if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $sha) { throw 'Swift installer checksum mismatch' }
+            $process = Start-Process $installer -ArgumentList '-quiet', '-norestart' -PassThru -Wait
+            if ($process.ExitCode -ne 0) { throw "Swift installation failed with $($process.ExitCode)" }
+            $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + $env:Path
+            foreach ($key in 'DEVELOPER_DIR', 'SDKROOT', 'SWIFTSDKROOT', 'SWIFT_TOOLCHAIN') {
+              $value = [Environment]::GetEnvironmentVariable($key, 'User')
+              if (!$value) { $value = [Environment]::GetEnvironmentVariable($key, 'Machine') }
+              if ($value) { [Environment]::SetEnvironmentVariable($key, $value, 'Process') }
+            }
+            $env:MEDIA_BASH = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
+            if (!(Test-Path -LiteralPath $env:MEDIA_BASH -PathType Leaf)) { throw 'Git Bash missing' }
+            $tp = 'tools/test-linux-parsers'
+            $ts = [IO.File]::ReadAllText($tp)
+            $old = '["bash", str(ROOT / "core-xprojects" / "loom-media" / "build.sh")]'
+            if (!$ts.Contains($old)) { throw 'Media invocation changed' }
+            [IO.File]::WriteAllText($tp, $ts.Replace($old, '[os.environ["MEDIA_BASH"], str(ROOT / "core-xprojects" / "loom-media" / "build.sh")]'))
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot select Git Bash' }
+            $env:CARGO_NET_GIT_FETCH_WITH_CLI = 'true'
+          }
+          swift --version
+          rustc --version
+          cargo --version
+          & $python -B tools/test-linux-parsers ImageDecodeProcessTests
+          if ($LASTEXITCODE -ne 0) { throw "ImageDecodeProcessTests failed ($LASTEXITCODE)" }
+          $reportDir = if ($IsWindows) { '.build/windows-parsers' } else { '.build/linux-parsers' }
+          [xml]$report = Get-Content -Raw (Join-Path $PWD "$reportDir/ImageDecodeProcessTests.xml")
+          $cases = $report.SelectNodes('//testcase')
+          $failed = @($cases | Where-Object { $_.SelectSingleNode('failure|error') })
+          $skipped = @($cases | Where-Object { $_.SelectSingleNode('skipped') })
+          Write-Host "ImageDecodeProcessTests TOTAL=$($cases.Count) FAILED=$($failed.Count) SKIPPED=$($skipped.Count)"
+          foreach ($case in 'testIconFramesKeepTheirOwnPixelsAndSizes', 'testPastingALocalIconFile', 'testIconBoundsAndFormatRestrictions') {
+            $found = @($cases | Where-Object { $_.name -like "*$case*" })
+            if ($found.Count -ne 1 -or $found[0].SelectSingleNode('failure|error|skipped')) { throw "Missing or failed test $case" }
+            Write-Host "Passed $case"
+          }
+          if ($IsWindows) {
+            & $python -B tools/test-linux-parsers DocumentXPCTests
+            if ($LASTEXITCODE -ne 0) { throw "DocumentXPCTests failed ($LASTEXITCODE)" }
+            [xml]$docReport = Get-Content -Raw (Join-Path $PWD "$reportDir/DocumentXPCTests.xml")
+            $docCases = $docReport.SelectNodes('//testcase')
+            $docFailed = @($docCases | Where-Object { $_.SelectSingleNode('failure|error') })
+            $docSkipped = @($docCases | Where-Object { $_.SelectSingleNode('skipped') })
+            Write-Host "DocumentXPCTests TOTAL=$($docCases.Count) FAILED=$($docFailed.Count) SKIPPED=$($docSkipped.Count)"
+          }
