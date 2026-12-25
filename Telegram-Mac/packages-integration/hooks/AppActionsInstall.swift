@@ -45,7 +45,6 @@ import ColorPalette
 import WalletContext
 import InputView
 
-extension StickerPremiumPreview: @retroactive AvatarEditorStickerPremiumPreview {}
 extension AIAssistantMediaResource: @retroactive LocalMediaBoxResource {}
 
 func pushController(_ controller: LoomScreenHost?, on context: any AccountContextProtocol) {
@@ -144,14 +143,12 @@ func installAppActions() {
     registerForAccount(.imageCanvasMakeStickerPicker, whenUnavailable: nil) { context, _ in ImageCanvasStickerPickerImpl(context: context) }
     installPreviewSenderAppActions()
     installWalletAppActions()
-    AppActions.register(.avatarEditorMakeStickerPremiumPreview) { context, _ in StickerPremiumPreview(account: context.account) }
     installCallsAppActions()
     installGroupCallScreenAppActions()
     installPeerInfoAppActions()
     installSettingsAppActions()
     installCallsCoreAppActions()
     installBrowserAppActions()
-    AppActions.register(.entertainmentMakeStickerImage) { presentStickerImageEditor(context: $0, window: $1.0 as? HandlerWindow ?? $0.window, analyticsContext: $1.1, journey: $1.2, doneMenu: $1.3, completion: $1.4) }
     installStarsAppActions()
     installChatListAppActions()
 }
