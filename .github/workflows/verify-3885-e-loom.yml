@@ -1,0 +1,58 @@
+name: verify-3885-e-loom
+on:
+  push:
+    branches: [ci/verify-3885-e]
+permissions:
+  contents: read
+concurrency:
+  group: verify-3885-e-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  loom-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Radomir-Aksenenko/telegram-macos
+          ref: cleanup/groupcall-credential-row
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Submodule Loom
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+      - name: Build loomc-telegram and run GroupCallScreenUI Loom tests
+        run: |
+          set -euo pipefail
+          swift build -c release --package-path packages/LoomTelegramCLI --product loomc-telegram --scratch-path .build/loom-cli
+          BIN="$(swift build -c release --package-path packages/LoomTelegramCLI --scratch-path .build/loom-cli --show-bin-path)/loomc-telegram"
+          echo "=== loomc-telegram --help ==="
+          "$BIN" --help || true
+          echo "=== compile & test ==="
+          set +e
+          rc=0
+          for f in \
+            packages/GroupCallScreenUI/Sources/GroupCallScreenUI/Loom/calls.groupsettings.test.loom \
+            packages/GroupCallScreenUI/Sources/GroupCallScreenUI/Loom/calls.rtmpstart.test.loom \
+            packages/GroupCallScreenUI/Sources/GroupCallScreenUI/Loom/calls.groupcall.test.loom \
+            packages/GroupCallScreenUI/Sources/GroupCallScreenUI/Loom/calls.groupcall.notices.test.loom \
+            packages/GroupCallScreenUI/Sources/GroupCallScreenUI/Loom/calls.groupcall.statusbar.test.loom; do
+            echo "--- test $f ---"
+            "$BIN" test "$f"
+            s=$?
+            echo "FACT $f EXIT=$s"
+            if [ $s -ne 0 ]; then rc=1; fi
+          done
+          exit $rc
