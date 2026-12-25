@@ -1,0 +1,98 @@
+name: Verify TIFFFax run EOF fix
+
+'on':
+  push:
+    branches: [ci/verify-slot4]
+
+permissions: {}
+
+jobs:
+  verify:
+    if: github.repository == 'Radomir-Aksenenko/telegram-macos'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout sparse packages
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          filter: blob:none
+          sparse-checkout: |
+            packages/ImageDecodeXPC/Sources/ImageDecodeTIFF
+            packages/ImageDecodeXPC/Sources/ImageDecodeValidation
+            packages/ImageDecodeXPC/Tests/ImageDecodeTIFFTests
+            packages/BoundedInflate
+            tools
+          sparse-checkout-cone-mode: false
+
+      - name: Set up Swift 6.4.4 on Ubuntu
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+
+      - name: Run standalone ImageDecodeTIFFTests (patched)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/tiff-check/Sources /tmp/tiff-check/Tests
+          ln -s "$PWD/packages/BoundedInflate/Sources/BoundedInflate" /tmp/tiff-check/Sources/BoundedInflate
+          ln -s "$PWD/packages/ImageDecodeXPC/Sources/ImageDecodeValidation" /tmp/tiff-check/Sources/ImageDecodeValidation
+          ln -s "$PWD/packages/ImageDecodeXPC/Sources/ImageDecodeTIFF" /tmp/tiff-check/Sources/ImageDecodeTIFF
+          ln -s "$PWD/packages/ImageDecodeXPC/Tests/ImageDecodeTIFFTests" /tmp/tiff-check/Tests/ImageDecodeTIFFTests
+          cat > /tmp/tiff-check/Package.swift << 'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(
+              name: "TIFFCheck",
+              targets: [
+                  .target(name: "BoundedInflate"),
+                  .target(name: "ImageDecodeValidation"),
+                  .target(name: "ImageDecodeTIFF", dependencies: ["ImageDecodeValidation", "BoundedInflate"]),
+                  .testTarget(name: "ImageDecodeTIFFTests", dependencies: ["ImageDecodeTIFF"]),
+              ]
+          )
+          EOF
+          swift test --package-path /tmp/tiff-check
+
+      - name: Verify new test fails on unpatched base (red-to-green)
+        run: |
+          set -euo pipefail
+          BASE_SHA=$(git rev-parse HEAD~2)
+          mkdir -p /tmp/tiff-red/Sources/ImageDecodeTIFF
+          ln -s "$PWD/packages/BoundedInflate/Sources/BoundedInflate" /tmp/tiff-red/Sources/BoundedInflate
+          ln -s "$PWD/packages/ImageDecodeXPC/Sources/ImageDecodeValidation" /tmp/tiff-red/Sources/ImageDecodeValidation
+          git show "$BASE_SHA:packages/ImageDecodeXPC/Sources/ImageDecodeTIFF/TIFFFax.swift" > /tmp/tiff-red/Sources/ImageDecodeTIFF/TIFFFax.swift
+          for f in packages/ImageDecodeXPC/Sources/ImageDecodeTIFF/*.swift; do
+            name=$(basename "$f")
+            if [ "$name" != "TIFFFax.swift" ]; then
+              ln -s "$PWD/$f" "/tmp/tiff-red/Sources/ImageDecodeTIFF/$name"
+            fi
+          done
+          mkdir -p /tmp/tiff-red/Tests
+          ln -s "$PWD/packages/ImageDecodeXPC/Tests/ImageDecodeTIFFTests" /tmp/tiff-red/Tests/ImageDecodeTIFFTests
+          cat > /tmp/tiff-red/Package.swift << 'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(
+              name: "TIFFRed",
+              targets: [
+                  .target(name: "BoundedInflate"),
+                  .target(name: "ImageDecodeValidation"),
+                  .target(name: "ImageDecodeTIFF", dependencies: ["ImageDecodeValidation", "BoundedInflate"]),
+                  .testTarget(name: "ImageDecodeTIFFTests", dependencies: ["ImageDecodeTIFF"]),
+              ]
+          )
+          EOF
+          if swift test --package-path /tmp/tiff-red --filter TIFFFaxTests > /tmp/red.log 2>&1; then
+            echo "ERROR: tests unexpectedly passed on unpatched base!"
+            cat /tmp/red.log
+            exit 1
+          else
+            echo "Confirmed RED on unpatched base:"
+            grep -E "failed|error:|Test Case|Executed" /tmp/red.log | tail -n 25
+          fi
+
+      - name: Run repository linters
+        run: |
+          python3 -B tools/lint-portable --ci
+          python3 -B tools/lint-platform --ci
