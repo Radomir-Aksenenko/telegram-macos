@@ -1,0 +1,61 @@
+name: Verify ImageDecodeClient cancel admits waiter
+
+'on':
+  push:
+    branches: [ci/verify-slot3]
+
+permissions: {}
+
+jobs:
+  verify:
+    if: github.repository == 'Radomir-Aksenenko/telegram-macos'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout sparse packages and Loom pin
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          git init --quiet .
+          git config core.longpaths true
+          git config core.autocrlf false
+          git remote add origin https://github.com/Radomir-Aksenenko/telegram-macos.git
+          git sparse-checkout set --no-cone '/packages/ImageDecodeXPC/' '/packages/PlatformServices/' '/packages/BoundedInflate/' '/packages/Strings/'
+          git fetch --no-tags --filter=blob:none --depth=3 origin $env:GITHUB_SHA
+          git checkout --detach FETCH_HEAD
+          $pin = git rev-parse HEAD:packages/Loom
+          git init -q packages/Loom
+          git -C packages/Loom config core.longpaths true
+          git -C packages/Loom config core.autocrlf false
+          git -C packages/Loom fetch --quiet --depth=1 --no-tags https://github.com/TelegramMessenger/Loom.git $pin
+          git -C packages/Loom checkout -q --detach FETCH_HEAD
+
+      - name: Set up Swift 6.4.4 on Ubuntu
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+
+      - name: Run full ImageDecodeXPC tests (patched)
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift test --package-path packages/ImageDecodeXPC
+
+      - name: Verify new test fails on unpatched base (red-to-green)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_SHA=$(git rev-parse HEAD~2)
+          git show "$BASE_SHA:packages/ImageDecodeXPC/Sources/ImageDecodeXPC/ImageDecodeClient.swift" > packages/ImageDecodeXPC/Sources/ImageDecodeXPC/ImageDecodeClient.swift
+          if swift test --package-path packages/ImageDecodeXPC --filter testCancellingHeadAdmissionWaiterAdmitsSmallerWaiterBehindIt > /tmp/red.log 2>&1; then
+            echo "ERROR: test unexpectedly passed on unpatched base!"
+            cat /tmp/red.log
+            exit 1
+          else
+            echo "Confirmed RED on unpatched base:"
+            grep -E "failed|error:|Test Case|Executed" /tmp/red.log | tail -n 25
+          fi
