@@ -1,0 +1,73 @@
+name: Verify BI pwsh + Linux 3pkg (#3286)
+on:
+  push:
+    branches: [ci/verify-3pkg]
+permissions:
+  contents: read
+concurrency:
+  group: verify-3pkg-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bi-pwsh:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - run: git config --global core.longpaths true; git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: steps.swift.outcome == 'failure'
+        run: Start-Sleep -Seconds 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Check bash vs pwsh SeBackupPrivilege
+        run: |
+          Write-Output "=== PWSH WHOAMI /PRIV ==="
+          whoami.exe /priv | Select-String "SeBackup|SeRestore|SeChangeNotify"
+          Write-Output "=== BASH WHOAMI /PRIV ==="
+          $env:MSYS2_ARG_CONV_EXCL = "*"
+          & "C:\Program Files\Git\bin\bash.exe" -c "/c/Windows/System32/whoami.exe /priv" | Select-String "SeBackup|SeRestore|SeChangeNotify"
+      - name: Test BoundedInflate under pwsh
+        run: |
+          swift build --build-tests --package-path packages/BoundedInflate --scratch-path .build/pw-BI -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          swift test --skip-build --package-path packages/BoundedInflate --scratch-path .build/pw-BI -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+          exit $LASTEXITCODE
+
+  verify-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: swift-actions/setup-swift@c816f18e1f0873392e0d41913c7d6e9d5b102f8c
+        with:
+          swift-version: "6.4.4"
+      - name: Sources & deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq zlib1g-dev libsqlite3-dev > /dev/null
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+      - name: Test Svg
+        run: swift test --package-path packages/Svg --scratch-path .build/pl-Svg
+      - name: Test DocumentXPC
+        run: swift test --package-path packages/DocumentXPC --scratch-path .build/pl-Doc
