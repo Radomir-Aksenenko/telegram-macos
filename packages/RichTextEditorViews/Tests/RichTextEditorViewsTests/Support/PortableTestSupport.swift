@@ -124,6 +124,7 @@ extension LoomView {
 
 final class TestTextEditors: PlatformTextEditors {
     private static let installed: Void = {
+        _ = PortableWindow(size: .zero)
         Platform.textEditors = TestTextEditors()
         RichTextFormulaRenderer.render = { latex, _, _ in RichTextFormulaRenderResult(image: latex as NSString, size: CGSize(width: 24, height: 12), descent: 2) }
     }()
