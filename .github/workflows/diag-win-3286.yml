@@ -1,0 +1,112 @@
+name: Diagnose LottiePlayer and RichTextEditorViews on Windows
+
+'on':
+  push:
+    branches: [ci/diag-win-3286]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diag-win-3286-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  diag:
+    if: github.repository == 'Radomir-Aksenenko/telegram-macos'
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg: [LottiePlayer, RichTextEditorViews]
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Configure git and fetch loom
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          git config --global core.longpaths true
+          git config --global core.symlinks true
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git init --quiet .
+          git remote add origin https://github.com/TelegramMessenger/telegram-macos.git
+          git fetch --quiet --depth=1 --no-tags origin d85b69db054d66106cbc0afbcd5e3ce15dd973b3
+          git checkout -q --detach FETCH_HEAD
+          for ($try = 1; $try -le 4; $try++) {
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($try -eq 4) { throw 'Submodule init failed' }
+            Start-Sleep -Seconds ($try * 10)
+          }
+          if (Test-Path submodules/telegram-ios) { Remove-Item -Recurse -Force submodules/telegram-ios }
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+
+      - name: Install Swift 6.4.4, stage engine, diagnose
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $py = (Get-Command python -CommandType Application -ErrorAction Stop | Where-Object { $_.Source -notlike '*WindowsApps*' } | Select-Object -First 1).Source
+          if (!$py) { $py = (Get-ChildItem "$env:LOCALAPPDATA\Programs\Python", "C:\hostedtoolcache\windows\Python" -Filter python.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
+          $url = 'https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe'
+          $sha = 'EAD2FD8269437D2FBB993F076F05D04824A93B685F0D290D0CEDF4C35A51A525'
+          $installer = Join-Path $env:RUNNER_TEMP 'swift-6.4.4.exe'
+          Invoke-WebRequest -Uri $url -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $sha) { throw 'checksum mismatch' }
+          $proc = Start-Process $installer -ArgumentList '-quiet', '-norestart' -PassThru -Wait
+          if ($proc.ExitCode -ne 0) { throw "Swift install failed $($proc.ExitCode)" }
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + $env:Path
+          foreach ($key in 'DEVELOPER_DIR', 'SDKROOT', 'SWIFTSDKROOT', 'SWIFT_TOOLCHAIN') {
+            $value = [Environment]::GetEnvironmentVariable($key, 'User')
+            if (!$value) { $value = [Environment]::GetEnvironmentVariable($key, 'Machine') }
+            if ($value) { [Environment]::SetEnvironmentVariable($key, $value, 'Process') }
+          }
+          $engine = (& $py -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())').Trim() + '/e'
+          & $py -B tools/engine/stage.py $engine
+          $env:TELEGRAM_ENGINE = $engine
+          Get-ChildItem "$engine/cache" -Filter "lean-*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+          Push-Location $engine
+          cargo build --release --manifest-path native/Cargo.toml
+          Pop-Location
+          $cxxFlags = @('-Xcxx', '-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH')
+          $pkg = '${{ matrix.pkg }}'
+          $p = "packages/$pkg"
+          $s = ".build/d-$pkg"
+          if ($pkg -eq 'LottiePlayer') {
+            $tf = "$p/Tests/LottiePlayerTests/IsolatedVideoSourceTests.swift"
+            $t = [IO.File]::ReadAllText($tf)
+            $t = $t.Replace('lock.withLock { commands.append(kind) }', 'print("DIAG CMD \(kind)"); lock.withLock { commands.append(kind) }')
+            $t = $t.Replace('XCTAssertNil(source)', 'print("DIAG OPEN_DONE commands=\(self.commands)"); XCTAssertNil(source)')
+            $t = $t.Replace('setUpWithError() throws {', 'setUpWithError() throws { MediaDecodeClient.log = { print("DIAG MDC \($0)") };')
+            [IO.File]::WriteAllText($tf, $t)
+          } else {
+            $hf = "$p/Tests/RichTextEditorViewsTests/Support/CanvasTestHelpers.swift"
+            $h = [IO.File]::ReadAllText($hf)
+            $h = $h.Replace('prepareTestPlatform()', 'print("DIAG SETUP before=\(Platform.textEditors != nil)"); prepareTestPlatform(); print("DIAG SETUP after=\(Platform.textEditors != nil)")')
+            [IO.File]::WriteAllText($hf, $h)
+            $bf = "$p/Sources/RichTextEditorViews/Layout/BlockLayout.swift"
+            $b = [IO.File]::ReadAllText($bf)
+            $b = $b.Replace('guard let flow = Platform.textEditors?.makeFlow(attributedString, width: width) else {', 'let _ed = Platform.textEditors; if _ed == nil { print("DIAG BLOCKLAYOUT textEditors=NIL") }; guard let flow = _ed?.makeFlow(attributedString, width: width) else {')
+            [IO.File]::WriteAllText($bf, $b)
+          }
+          swift build --build-tests --package-path $p --scratch-path $s @cxxFlags 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "BUILD FAILED" }
+          if ($pkg -eq 'LottiePlayer') {
+            Write-Host "=== FULL TEST NO FILTER ==="
+            swift test --skip-build --package-path $p --scratch-path $s @cxxFlags 2>&1
+            Write-Host "=== FILTER IsolatedVideoSourceTests ==="
+            swift test --skip-build --package-path $p --scratch-path $s @cxxFlags --filter IsolatedVideoSourceTests 2>&1
+          } else {
+            Write-Host "=== FULL TEST NO FILTER ==="
+            swift test --skip-build --package-path $p --scratch-path $s @cxxFlags 2>&1
+            Write-Host "=== FILTER BlockStackTests ==="
+            swift test --skip-build --package-path $p --scratch-path $s @cxxFlags --filter RichTextEditorViewsTests.BlockStackTests 2>&1
+            Write-Host "=== FILTER CanvasBlockTests ==="
+            swift test --skip-build --package-path $p --scratch-path $s @cxxFlags --filter RichTextEditorViewsTests.CanvasBlockTests 2>&1
+            Write-Host "=== FILTER EmojiTests ==="
+            swift test --skip-build --package-path $p --scratch-path $s @cxxFlags --filter RichTextEditorViewsTests.EmojiTests 2>&1
+            Write-Host "=== FILTER CanvasPullQuoteInputTests ==="
+            swift test --skip-build --package-path $p --scratch-path $s @cxxFlags --filter RichTextEditorViewsTests.CanvasPullQuoteInputTests 2>&1
+          }
