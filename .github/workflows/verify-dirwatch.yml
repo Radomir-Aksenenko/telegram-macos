@@ -1,0 +1,80 @@
+name: Verify PlatformDirectoryObservation guards
+
+on:
+  push:
+    branches: [ci/verify-dirwatch]
+
+permissions:
+  contents: read
+
+env:
+  SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /packages/PlatformServices/
+            /packages/BoundedInflate/
+            /tools/test-linux-parsers
+          sparse-checkout-cone-mode: false
+      - name: Build and test PlatformServicesTests and PlatformLinuxTests
+        run: |
+          docker pull --quiet "$SWIFT_IMAGE"
+          python3 -B tools/test-linux-parsers PlatformServicesTests PlatformLinuxTests --prefix "docker run --rm --network none --user $(id -u):$(id -g) --env HOME=/tmp --volume $PWD:$PWD --workdir $PWD $SWIFT_IMAGE"
+      - name: Print PlatformDirectoryObservationTests cases
+        if: always()
+        run: |
+          python3 -c '
+          import xml.etree.ElementTree as ET, pathlib
+          p = pathlib.Path(".build/linux-parsers/PlatformServicesTests.xml")
+          if p.exists():
+              t = ET.parse(p)
+              cases = [c for c in t.iter("testcase") if "PlatformDirectoryObservationTests" in c.attrib.get("classname", "")]
+              print(f"Linux PlatformDirectoryObservationTests: {len(cases)} cases")
+              for c in cases:
+                  st = "SKIP" if c.find("skipped") is not None else "FAIL" if c.find("failure") is not None else "PASS"
+                  print(f"  [{st}] {c.attrib.get("name")}")
+          '
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: clean checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: clean checkout
+          sparse-checkout: |
+            /packages/PlatformServices/
+            /tools/test-linux-parsers
+          sparse-checkout-cone-mode: false
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Build and test PlatformServicesTests and PlatformWindowsTests
+        run: python -B tools/test-linux-parsers PlatformServicesTests PlatformWindowsTests
+      - name: Print PlatformDirectoryObservationTests cases
+        if: always()
+        run: |
+          python -c '
+          import xml.etree.ElementTree as ET, pathlib
+          p = pathlib.Path(".build/windows-parsers/PlatformServicesTests.xml")
+          if p.exists():
+              t = ET.parse(p)
+              cases = [c for c in t.iter("testcase") if "PlatformDirectoryObservationTests" in c.attrib.get("classname", "")]
+              print(f"Windows PlatformDirectoryObservationTests: {len(cases)} cases")
+              for c in cases:
+                  st = "SKIP" if c.find("skipped") is not None else "FAIL" if c.find("failure") is not None else "PASS"
+                  print(f"  [{st}] {c.attrib.get("name")}")
+          '
