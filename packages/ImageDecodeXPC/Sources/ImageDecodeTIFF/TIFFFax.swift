@@ -41,9 +41,9 @@ struct TIFFFax {
     private mutating func run(isBlack: Bool) -> Int? {
         var total = 0
         while position < end {
-            let entry = Int((isBlack ? Self.blacks : Self.whites)[peek(13)])
-            guard entry != 0 else { return nil }
-            position += entry & 15
+            let entry = Int((isBlack ? Self.blacks : Self.whites)[peek(13)]), length = entry & 15
+            guard entry != 0, position + length <= end else { return nil }
+            position += length
             total = min(width + 1, total + entry / 16)
             if entry < 64 * 16 { return total }
         }
