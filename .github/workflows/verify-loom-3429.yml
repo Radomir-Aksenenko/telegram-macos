@@ -1,0 +1,47 @@
+name: Verify Loom #3429
+
+on:
+  push:
+    branches:
+      - ci/verify-loom-3429
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Clone Loom launch/unify-text-actions-quotes-find
+        run: |
+          git clone --depth 5 --branch launch/unify-text-actions-quotes-find https://github.com/Radomir-Aksenenko/Loom.git loom
+      - name: Import Swift keys
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Verify unsafe-diff and diff check
+        working-directory: loom
+        run: |
+          bash scripts/unsafe-diff.sh HEAD~1 HEAD
+          git diff --check HEAD~1..HEAD
+          ! git diff HEAD~1..HEAD -- '*.swift' | grep -E '^\+' | grep -v '^\+\+\+' | grep -E '//|/\*|\*/|#if |canImport'
+          ! grep -rnE '//|/\*|\*/|#if |canImport' Sources/LoomCore/TextActionRules.swift
+      - name: Build and run targeted LoomTests and LoomUIPortableTests
+        working-directory: loom
+        run: |
+          LOOM_PORTABLE=1 swift test -j 4 -Xswiftc -gnone --filter "TextActionAndQuoteRulesTests|OneImplementationRatchetTests|ElementKindRatchetTests|TextFlowTests|TextGeometryTests|HostTextRegistryTests|PortableTextFindTests|TextInteractionRulesTests|SpanShaperTests|SingleLineTextTests|TextDropTests|TextUnitsTests"
+      - name: Parse check modified Mac and Desktop Swift files
+        working-directory: loom
+        run: |
+          for f in \
+            Devkit/desktop/Sources/LoomDesktop/FoundText.swift \
+            Devkit/desktop/Sources/LoomDesktop/HostedText.swift \
+            Devkit/desktop/Sources/LoomDesktop/Quotes.swift \
+            Devkit/desktop/Sources/LoomDesktop/TextActions.swift \
+            Devkit/desktop/Tests/LoomDesktopTests/FoundTextTests.swift \
+            Sources/LoomUI/Mac/TextActions.swift \
+            Sources/LoomUI/Mac/TextQuotes.swift; do
+            swiftc -parse "$f"
+          done
