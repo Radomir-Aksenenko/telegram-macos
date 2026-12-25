@@ -38,7 +38,7 @@ private final class DownloadedMediaStoreContext {
                    !file.isMusic && !file.isAnimated && !file.isVideo && !file.isVoice && !file.isInstantVideo && !file.isSticker {
                     _ = (copyToDownloads(file, postbox: postbox, automatic: true) |> deliverOnMainQueue).start(next: { path in
                         guard path == nil, !DownloadedMediaStoreContext.hasReportedFailure, lockdownFileRule(file, scope: .extended) != .never,
-                              let window = MediaFileSavingHooks.installed?.activeWindow() else { return }
+                              let window = MediaRenderHooks.installed?.activeWindow() else { return }
                         DownloadedMediaStoreContext.hasReportedFailure = true
                         explainUnsavedFile(file, for: window)
                     })

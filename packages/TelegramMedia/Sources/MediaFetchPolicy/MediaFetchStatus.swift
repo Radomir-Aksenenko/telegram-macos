@@ -24,6 +24,6 @@ func resolveChatMessageFileStatus(messageId: MessageId, file: TelegramMediaFile,
 
 public func chatMessageFileStatus(context: any AccountContextProtocol, message: Message, file: TelegramMediaFile, approximateSynchronousValue _: Bool = false, useVideoThumb: Bool = false) -> Signal<MediaResourceStatus, NoError> {
     return resolveChatMessageFileStatus(messageId: message.id, file: file, useVideoThumb: useVideoThumb) { category, messageId, resource in
-        MediaFetchPolicyHooks.shared.fetchStatus(context, category, messageId, resource)
+        MediaRenderHooks.shared.fetchStatus(context, category, messageId, resource)
     }
 }

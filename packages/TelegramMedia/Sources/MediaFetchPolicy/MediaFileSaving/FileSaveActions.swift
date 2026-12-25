@@ -25,12 +25,12 @@ public func saveAs(_ file: TelegramMediaFile, account: Account) {
         }
     } |> deliverOnMainQueue
 
-    guard let window = MediaFileSavingHooks.shared.activeWindow() else { return }
+    guard let window = MediaRenderHooks.shared.activeWindow() else { return }
     confirmLockdownFileExport(file, for: window) { confirmed in
         if confirmed {
             _ = name.start(next: { path, ext in
                 guard lockdownFileRule(file, scope: .extended) != .never else { return }
-                MediaFileSavingHooks.shared.savePanel(path, ext, window, file.fileName)
+                MediaRenderHooks.shared.savePanel(path, ext, window, file.fileName)
             })
         }
     }
@@ -174,7 +174,7 @@ private func saveMediaAs(resource: MediaResource, reference: AnyMediaReference, 
         do {
             destination = try SaveMediaDestination(url: url)
         } catch {
-            MediaFetchPolicyHooks.shared.toast(window, L.unscoped.unknownError, nil, nil)
+            MediaRenderHooks.shared.toast(window, L.unscoped.unknownError, nil, nil)
             return
         }
         let mediaBox = context.account.postbox.mediaBox
@@ -183,7 +183,7 @@ private func saveMediaAs(resource: MediaResource, reference: AnyMediaReference, 
             if data.complete {
                 return .single(data)
             }
-            MediaFetchPolicyHooks.shared.toast(window, L.appUpdate.downloading, L.modal.cancel, {
+            MediaRenderHooks.shared.toast(window, L.appUpdate.downloading, L.modal.cancel, {
                 disposable.dispose()
             })
             return fetchedSaveMediaData(data: mediaBox.resourceData(resource), status: mediaBox.resourceStatus(resource), fetch: fetchedMediaResource(mediaBox: mediaBox, userLocation: .peer(message.id.peerId), userContentType: contentType, reference: reference.resourceReference(resource), statsCategory: statsCategory))
@@ -202,21 +202,21 @@ private func saveMediaAs(resource: MediaResource, reference: AnyMediaReference, 
                 Queue.mainQueue().async {
                     if success {
                         delay(0.3, closure: {
-                            MediaFileSavingHooks.shared.showSavedPathSuccess(url.path)
+                            MediaRenderHooks.shared.showSavedPathSuccess(url.path)
                         })
                     } else {
-                        MediaFetchPolicyHooks.shared.toast(window, L.unscoped.unknownError, nil, nil)
+                        MediaRenderHooks.shared.toast(window, L.unscoped.unknownError, nil, nil)
                     }
                 }
             }
         }, error: { _ in
-            MediaFetchPolicyHooks.shared.toast(window, L.unscoped.unknownError, nil, nil)
+            MediaRenderHooks.shared.toast(window, L.unscoped.unknownError, nil, nil)
         }))
     }
 }
 
 public func showInFinder(_ file:TelegramMediaFile, account:Account)  {
-    guard let window = MediaFileSavingHooks.shared.activeWindow() else { return }
+    guard let window = MediaRenderHooks.shared.activeWindow() else { return }
     confirmLockdownFileExport(file, for: window) { confirmed in
         if confirmed {
             _ = (copyToDownloads(file, postbox: account.postbox) |> take(1) |> deliverOnMainQueue).startStandalone(next: { path in
@@ -231,5 +231,5 @@ public func showInFinder(_ file:TelegramMediaFile, account:Account)  {
 
 func explainUnsavedFile(_ file: TelegramMediaFile, for window: PlatformWindow) {
     guard lockdownFileRule(file, scope: .extended) != .never else { return explainLockdownFileBlock(for: window) }
-    MediaFetchPolicyHooks.shared.toast(window, L.unscoped.unknownError, nil, nil)
+    MediaRenderHooks.shared.toast(window, L.unscoped.unknownError, nil, nil)
 }

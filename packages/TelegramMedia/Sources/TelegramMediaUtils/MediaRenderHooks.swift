@@ -66,7 +66,7 @@ public struct MediaRenderHooks {
         self.makeLottieRendererFromData = makeLottieRendererFromData
     }
 
-    private static var installed: MediaRenderHooks?
+    private(set) static var installed: MediaRenderHooks?
 
     public static var shared: MediaRenderHooks {
         guard let hooks = installed else { fatalError("MediaRenderHooks.install must be called before the media pipeline is used") }
@@ -75,9 +75,6 @@ public struct MediaRenderHooks {
 
     public static func install(_ hooks: MediaRenderHooks) {
         installed = hooks
-        MediaFetchPolicyHooks.install(MediaFetchPolicyHooks(confirmLockdownCategory: hooks.confirmLockdownCategory, alert: hooks.alert, toast: hooks.toast, interactivelyFetched: hooks.interactivelyFetched, cancelInteractiveFetches: hooks.cancelInteractiveFetches, toggleInteractiveFetchPaused: hooks.toggleInteractiveFetchPaused, fetchStatus: hooks.fetchStatus))
-        MediaFileSavingHooks.install(MediaFileSavingHooks(savePanel: hooks.savePanel, showSavedPathSuccess: hooks.showSavedPathSuccess, activeWindow: hooks.activeWindow))
-        StickerPreviewHooks.install(StickerPreviewHooks(presentStickerPreview: hooks.presentStickerPreview))
     }
 }
 

@@ -40,7 +40,7 @@ public func lockdownFileRule(_ file: TelegramMediaFile, scope: LockdownMode.Scop
 }
 
 public func explainLockdownFileBlock(for window: PlatformWindow) {
-    MediaFetchPolicyHooks.shared.alert(window, L.lockdown.blockedRiskyFiles)
+    MediaRenderHooks.shared.alert(window, L.lockdown.blockedRiskyFiles)
 }
 
 public func confirmLockdownFileAction(_ file: TelegramMediaFile, for window: PlatformWindow, scope: LockdownMode.Scope = .baseline, title: String, information: String, action: String, completion: @escaping (Bool) -> Void) {

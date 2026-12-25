@@ -31,7 +31,7 @@ public func cancelFreeMediaFileInteractiveFetch(context: any AccountContextProto
 }
 public func messageMediaFileInteractiveFetched(context: any AccountContextProtocol, messageId: MessageId, messageReference: MessageReference, file: TelegramMediaFile, ranges: IndexSet = IndexSet(integersIn: 0 ..< Int(Int32.max) as Range<Int>), userInitiated: Bool) -> Signal<Void, NoError> {
     let mediaReference = AnyMediaReference.message(message: messageReference, media: file)
-    let fetch = MediaFetchPolicyHooks.shared.interactivelyFetched(context, fetchCategoryForFile(file), messageId, mediaReference, mediaReference.resourceReference(file.resource), ranges, statsCategoryForFileWithAttributes(file.attributes), userInitiated)
+    let fetch = MediaRenderHooks.shared.interactivelyFetched(context, fetchCategoryForFile(file), messageId, mediaReference, mediaReference.resourceReference(file.resource), ranges, statsCategoryForFileWithAttributes(file.attributes), userInitiated)
     guard lockdownFileRule(file) != .allow else { return fetch }
     return confirmLockdownFileDownload(file, for: context.hostWindow, userInitiated: userInitiated) |> mapToSignal { confirmed in
         confirmed && lockdownFileRule(file) != .never ? fetch : .complete()
@@ -39,11 +39,11 @@ public func messageMediaFileInteractiveFetched(context: any AccountContextProtoc
 }
 
 public func messageMediaFileCancelInteractiveFetch(context: any AccountContextProtocol, messageId: MessageId, file: TelegramMediaFile) {
-    MediaFetchPolicyHooks.shared.cancelInteractiveFetches(context, fetchCategoryForFile(file), messageId, file.resource)
+    MediaRenderHooks.shared.cancelInteractiveFetches(context, fetchCategoryForFile(file), messageId, file.resource)
 }
 
 public func toggleInteractiveFetchPaused(context: any AccountContextProtocol, file: TelegramMediaFile, isPaused: Bool) {
-    MediaFetchPolicyHooks.shared.toggleInteractiveFetchPaused(context, file.resource.id.stringRepresentation, isPaused)
+    MediaRenderHooks.shared.toggleInteractiveFetchPaused(context, file.resource.id.stringRepresentation, isPaused)
 }
 
 public func messageMediaFileStatus(context: any AccountContextProtocol, messageId: MessageId, fileReference: FileMediaReference) -> Signal<MediaResourceStatus, NoError> {
@@ -51,5 +51,5 @@ public func messageMediaFileStatus(context: any AccountContextProtocol, messageI
     if file.resource is LocalFileReferenceMediaResource {
         return .single(.Local)
     }
-    return MediaFetchPolicyHooks.shared.fetchStatus(context, fetchCategoryForFile(file), messageId, file.resource)
+    return MediaRenderHooks.shared.fetchStatus(context, fetchCategoryForFile(file), messageId, file.resource)
 }
