@@ -135,7 +135,7 @@ final class StoryListView {
         guard let environment = InputDataUIHooks.shared.loomEnvironment(theme),
               let screen = LoomEmbeddedScreen(.bundled(id: "stories.viewer.stage", bundle: .module), environment: environment, account: nil, frame: surfaceFrame, media: { [weak self] element, _ in self?.reactionOverlays[element.style.image] }) else { return nil }
         screen.view.passesThroughUnpainted = true
-        screen.view.layer?.masksToBounds = false
+        screen.view.clipsContent(false)
         container.addSubview(screen.view)
         stageSurface = screen
         return screen.view
@@ -173,9 +173,9 @@ final class StoryListView {
 
     init(size: CGSize) {
         self.size = size
-        container.layer?.masksToBounds = false
+        container.clipsContent(false)
         container.isEventLess = true
-        interactiveMedias.layer?.masksToBounds = false
+        interactiveMedias.clipsContent(false)
         container.addSubview(interactiveMedias)
         interactiveMedias.isEventLess = true
     }

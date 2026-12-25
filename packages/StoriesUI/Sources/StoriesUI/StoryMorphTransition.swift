@@ -2,6 +2,7 @@ import PlatformServices
 import SwiftSignalKit
 import FoundationUtils; import Colors
 import InputDataUI
+import LoomSignalBridge
 import LoomUI
 import LoomCore
 
@@ -165,11 +166,11 @@ final class StoryMorphTransition {
         self.restore = restore
         self.targetRadius = targetRadius
         self.bubble = LoomHostView(frame: .zero)
-        self.bubble.layer?.masksToBounds = true
+        self.bubble.clipsContent(true)
         self.bubble.backgroundColor = .clear
         self.snapshotHost = LoomPresentationHost(frame: .zero)
         self.snapshotHost.autoresizesSubviews = false
-        self.snapshotHost.layer?.masksToBounds = false
+        self.snapshotHost.clipsContent(false)
         self.snapshotLayer.anchorPoint = .zero
         self.snapshotLayer.contentsGravity = .resize
         self.snapshotLayer.masksToBounds = true
@@ -184,7 +185,7 @@ final class StoryMorphTransition {
         host.autoresizingMask = [.width, .height]
         host.slotName = hostIdentifier
         host.autoresizesSubviews = false
-        host.layer?.masksToBounds = false
+        host.clipsContent(false)
         contentView.addSubview(host)
         return host
     }
@@ -348,15 +349,11 @@ final class StoryMorphTransition {
         self.startTime = PlatformClock.now
         self.cancelPendingStart()
         self.pendingStart = generation
-        Platform.current.compositor.beforeCommit { [weak self] in
-            guard let self, self.pendingStart == generation else {
-                return
-            }
+        self.pendingCancel = Hosts.current.beforeCommit { [weak self] in
+            guard let self, self.pendingStart == generation else { return }
             self.cancelPendingStart()
             let (plan, fades) = prepare()
-            guard generation == self.generation else {
-                return
-            }
+            guard generation == self.generation else { return }
             self.begin(plan: plan, fades: fades, generation: generation)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + StoryMorphSampling.maximumDuration + 1.0, execute: { [weak self] in
@@ -394,13 +391,14 @@ final class StoryMorphTransition {
     }
 
     private var pendingStart: Int?
+    private var pendingCancel: (() -> Void)?
 
-    var isStartPending: Bool {
-        return self.pendingStart != nil
-    }
+    var isStartPending: Bool { self.pendingStart != nil }
 
     private func cancelPendingStart() {
         self.pendingStart = nil
+        self.pendingCancel?()
+        self.pendingCancel = nil
     }
 
     private var chromeTrack: Value = .null

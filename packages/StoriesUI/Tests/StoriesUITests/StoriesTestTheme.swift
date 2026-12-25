@@ -1,3 +1,6 @@
+#if canImport(AppKit)
+import AppKit
+#endif
 import ColorPalette
 import Colors
 import Foundation
@@ -21,4 +24,11 @@ enum StoriesTestTheme {
     }()
 
     static func install() { Hosts.prepare(); installed }
+
+    static func installWithApplication() {
+        #if canImport(AppKit)
+        _ = NSApplication.shared
+        #endif
+        install()
+    }
 }

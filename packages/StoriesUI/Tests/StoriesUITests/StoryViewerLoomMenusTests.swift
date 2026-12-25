@@ -1,15 +1,19 @@
-import AppKit
+import Colors
+import Foundation
 import InputDataUI
 import LoomCore
 import LoomTelegram
-import LoomAppKit; import Colors
+import LoomUI
+import PlatformServices
 import XCTest
 @testable import StoriesUI
 
 final class StoryViewerLoomMenusTests: XCTestCase {
     func testOnlyTaggedMenusAreHandledWhenTheirAnchorIsGone() throws {
-        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
-        let anchor = NSView(frame: .zero)
+        let window = TestWindow.make(rect: CGRect(x: 0, y: 0, width: 100, height: 100))
+        defer { window.close() }
+        let event = try window.makeMouseEvent(.mouseUp, at: .zero)
+        let anchor = LoomHostView(frame: .zero)
         let unrelated = LoomMenuHost()
         unrelated.name = "volume"
         XCTAssertFalse(StoryViewerLoomMenus.present(unrelated, event: event, for: anchor, media: { _, _ in nil }))

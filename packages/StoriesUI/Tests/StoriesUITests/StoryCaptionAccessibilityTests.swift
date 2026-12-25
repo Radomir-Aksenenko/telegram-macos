@@ -1,11 +1,16 @@
+#if canImport(AppKit)
 import AppKit
+#endif
+import Foundation
 import LoomCore
+import LoomSignalBridge
 import LoomUI
 import ChatCore
 import ChatModeTypes
+import PlatformServices
 import TelegramCore
 import InputView
-import LoomAppKit; import Colors; import TelegramTheme
+import Colors; import TelegramTheme
 import LoomTelegram
 import LoomCompiler
 import InputTextView
@@ -20,10 +25,12 @@ final class StoryCaptionAccessibilityTests: XCTestCase {
         addTeardownBlock { Platform.accessibilityTreeEnabled = accessibilityEnabled }
     }
 
+    #if canImport(AppKit)
     private static func elements(_ children: [Any]?) -> [NSAccessibilityElement] {
         let elements = (children ?? []).compactMap { $0 as? NSAccessibilityElement }
         return elements + elements.flatMap { Self.elements($0.accessibilityChildren()) }
     }
+    #endif
 
     private static func document(_ name: String) throws -> Document {
         let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -33,18 +40,23 @@ final class StoryCaptionAccessibilityTests: XCTestCase {
     func testATooltipIsReadWhileItShowsAndLeavesTheAccessibilityTreeAtOnce() throws {
         let data: LoomRecord = ["story": .string("7.1"), "storyBottom": .int(600)], tooltip: LoomRecord = ["kind": .string("restricted"), "argument": .string("No stickers")]
         let view = LoomView(document: try Self.document("stories.viewer"), context: LoomUIContext(theme: .dark, localize: { localizedString($0) }), initialState: ["data": .record(data)],
-                            frame: NSRect(x: 0, y: 0, width: 900, height: 700), startsSources: false)
-        show(view, style: .borderless)
-        func reads(_ role: NSAccessibility.Role, _ text: String) -> Bool {
+                            frame: CGRect(x: 0, y: 0, width: 900, height: 700), startsSources: false)
+        show(view)
+        func reads(_ text: String) -> Bool {
             view.updateNow()
-            return Self.elements(view.accessibilityChildren()).contains { $0.accessibilityRole() == role && (($0.accessibilityValue() as? String) == text || $0.accessibilityLabel() == text) }
+            #if canImport(AppKit)
+            return Self.elements(view.accessibilityChildren()).contains { $0.accessibilityRole() == .staticText && (($0.accessibilityValue() as? String) == text || $0.accessibilityLabel() == text) }
+            #else
+            return !view.elements(where: { $0.kind == .text && $0.style.accessibilityRole != "none" && ($0.style.text == text || $0.style.accessibilityValue.asString == text || $0.style.accessibilityLabel == text) }).isEmpty
+            #endif
         }
         XCTAssertTrue(view.runtime.handle("showTooltip", [.record(tooltip)]))
-        XCTAssertTrue(reads(.staticText, "No stickers"))
+        XCTAssertTrue(reads("No stickers"))
         let close = try XCTUnwrap(view.element(id: "tooltipClose"))
-        XCTAssertTrue(view.rect(of: try XCTUnwrap(view.element(id: "tooltip"))).contains(view.rect(of: close)))
+        let outer = view.rect(of: try XCTUnwrap(view.element(id: "tooltip"))), inner = view.rect(of: close)
+        XCTAssertTrue(outer.minX - 1e-6 <= inner.minX && outer.maxX + 1e-6 >= inner.maxX && outer.minY - 1e-6 <= inner.minY && outer.maxY + 1e-6 >= inner.maxY)
         XCTAssertTrue(view.runtime.handle("escape"))
-        XCTAssertFalse(reads(.staticText, "No stickers"))
+        XCTAssertFalse(reads("No stickers"))
         XCTAssertNil(view.element(id: "tooltip"))
     }
 
@@ -66,8 +78,8 @@ final class StoryCaptionAccessibilityTests: XCTestCase {
         let libraries = LoomLibraries([])
         var context = LoomUIContext(theme: .dark, localize: { localizedString($0) })
         context.libraries = libraries
-        let view = LoomView(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 360, height: 640), trust: .app, hostTextRegistry: registry)
-        show(view, style: .borderless)
+        let view = LoomView(document: document, context: context, frame: CGRect(x: 0, y: 0, width: 360, height: 640), trust: .app, hostTextRegistry: registry)
+        show(view)
         var emitted: [(String, [Value])] = []
         view.onEmit = { emitted.append(($0, $1)) }
 
@@ -96,13 +108,22 @@ final class StoryCaptionAccessibilityTests: XCTestCase {
         ]), .double(360)]))
         view.updateNow()
 
+        let text = try XCTUnwrap(view.element(id: "captionText"))
+        #if canImport(AppKit)
         let elements = Self.elements(view.accessibilityChildren())
         XCTAssertTrue(elements.contains { $0.accessibilityRole() == .staticText && ($0.accessibilityValue() as? String) == "Subscribe to Premium" })
         let link = try XCTUnwrap(elements.first { $0.accessibilityRole() == .link })
         XCTAssertEqual(link.accessibilityLabel(), "Premium")
         XCTAssertTrue(link.accessibilityPerformPress())
+        #else
+        XCTAssertEqual(text.style.accessibilityRole, "staticText")
+        XCTAssertEqual(text.style.accessibilityValue.asString, "Subscribe to Premium")
+        let linkAction = try XCTUnwrap(text.style.onLink)
+        let firstLink = try XCTUnwrap(content.hitLinks.first)
+        XCTAssertEqual(Range(firstLink.range, in: content.text).map { String(content.text[$0]) }, "Premium")
+        view.runtime.perform(action: linkAction, on: text, arguments: [.string(firstLink.target)])
+        #endif
         XCTAssertEqual(emitted.filter { $0.0 == "captionLink" }.map { $0.1.first?.asString }, ["0"])
-        let text = try XCTUnwrap(view.element(id: "captionText"))
         XCTAssertEqual(view.rect(of: text).minX, 8)
         XCTAssertEqual(view.rect(of: text).width, shape.size.width + 4)
     }
