@@ -1,0 +1,29 @@
+name: verify-gpui-metal-630
+on:
+  push:
+    branches:
+      - ci/verify-gpui-metal-630
+permissions:
+  contents: read
+jobs:
+  macos-gpui-metal:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - name: Clone gpui perf/gpui-memory-630-clean
+        run: git clone --depth 1 -b perf/gpui-memory-630-clean https://github.com/Radomir-Aksenenko/gpui.git gpui
+      - name: Show SHA
+        run: git -C gpui log -n 1 --oneline
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gpui
+      - name: Clippy gpui_renderer_metal on macOS
+        working-directory: gpui
+        run: cargo clippy -p gpui_renderer_metal --lib --tests -- -D warnings
+      - name: Test gpui_renderer_metal (effect) on macOS
+        working-directory: gpui
+        run: cargo test -p gpui_renderer_metal --lib effect
