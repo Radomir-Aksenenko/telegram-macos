@@ -1,5 +1,6 @@
 import Foundation; import LoomCore
 import FoundationUtils
+import LocalAnimations
 import LoomUI
 import TelegramCore
 import SwiftSignalKit
@@ -345,8 +346,7 @@ public class ExpiredStoryReplyModel: ChatAccessoryModel {
         guard let peer = message.peers[storyId.peerId] else { return }
         let disabled = presentation.disabledText
         let label = ChatTextSpans(TINY_SPACE + L.chat.replyExpiredStory, color: disabled, font: .normal(.text))
-        let icon = ChatHistoryModelHooks.shared.expiredStoryMonochromeFile().map { ChatTextSpans.embedded($0, color: disabled, font: .normal(.text)) }
-            ?? ChatTextSpans(clown, color: disabled, font: .normal(.text))
+        let icon = ChatTextSpans.embedded(LocalAnimatedSticker.expired_story.monochromeFile, color: disabled, font: .normal(.text))
         setReplyText(header: ChatTextSpans(peer.displayTitle, color: presentation.colors.main, font: .medium(.text)), message: icon.appending(label))
         measureReply()
     }

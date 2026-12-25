@@ -473,5 +473,9 @@
   "PollResultsUI -> ChatHistoryModel": "Prepares the media of a poll directly with Sender.generateMedia instead of a hook",
   "PollResultsUI -> TelegramEngineBackend": "Opens the shared poll composer directly through the data backend of the account instead of a hook",
   "ChatCompactRows -> ChatMessageContent": "Reads service message content and media sizes directly instead of through ChatCompactRowsHooks.",
+  "ChatHistoryModel -> HiddenChats": "Filters hidden messages with HiddenChatsContext directly instead of through ChatHistoryModelHooks.",
+  "ChatHistoryModel -> LocalAnimations": "Reads LocalAnimatedSticker.expired_story.monochromeFile directly instead of through ChatHistoryModelHooks.",
+  "ChatHistoryModel -> TelegramHelpers": "Uses String.emojiShortcutReplacements directly instead of through ChatHistoryModelHooks.",
+  "ChatHistoryModel -> TelegramMedia": "Reads LockdownContentPolicy and AutomaticMediaDownloadSettings.isDownloable directly instead of through ChatHistoryModelHooks.",
   "AppWiring -> ModelPreviewUI": "The wiring that the Mac app and TelegramHost share (#1244): it alone may see every package, and only the two apps link it"
 }
