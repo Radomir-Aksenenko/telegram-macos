@@ -1,0 +1,36 @@
+name: verify-vcard-qp
+on:
+  push:
+    branches: [ci/verify-vcard-qp]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    container:
+      image: swift:6.4.4-noble
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Radomir-Aksenenko/telegram-macos
+          ref: f50f887d55908f0ca63560bd92954e6c84414733
+          fetch-depth: 2
+      - name: Safe dir and Loom submodule
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git log -n 2 --oneline
+          git submodule update --init --depth 1 -- packages/Loom
+      - name: GREEN - DocumentRecordsTests with fix
+        run: |
+          swift test --package-path packages/DocumentXPC --filter DocumentRecordsTests
+      - name: RED - Verify new regression test fails on base commit
+        run: |
+          git show HEAD~1:packages/DocumentXPC/Sources/DocumentContactCore/DocumentVCardParser.swift > packages/DocumentXPC/Sources/DocumentContactCore/DocumentVCardParser.swift
+          if swift test --package-path packages/DocumentXPC --filter DocumentVCardQuotedPrintableTests; then
+            echo "UNEXPECTED: regression test passed without the fix"
+            exit 1
+          else
+            echo "EXPECTED RED: regression test failed on base commit without the fix"
+          fi
