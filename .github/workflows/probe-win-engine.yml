@@ -1,0 +1,119 @@
+name: Probe unclaimed engine packages on Windows
+
+'on':
+  push:
+    branches: [ci/probe-win-engine]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-win-engine-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    if: github.repository == 'Radomir-Aksenenko/telegram-macos'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: shard-a
+            pkgs: "HostedRows FeatureNavigation HTMLBubbles LoomAppKit WebAppUI ChatModeTypes InstantPageRendering"
+          - name: shard-b
+            pkgs: "TelegramContext TelegramHelpers TelegramLinks TelegramMedia TelegramMediaImages TelegramTheme TelegramUtils ThemeSettings Localization"
+          - name: shard-c
+            pkgs: "LottiePlayer LocalAnimations MediaRecorder RichTextEditorViews UniqueGiftBackground ChatCompactRows ChatDrawnRows AuthUI QrStudioUI"
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Configure git and fetch loom
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          git config --global core.longpaths true
+          git config --global core.symlinks true
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git init --quiet .
+          git remote add origin https://github.com/TelegramMessenger/telegram-macos.git
+          git fetch --quiet --depth=1 --no-tags origin d1bcc5653c96103459658c19f9ccd5aad68bde1a
+          git checkout -q --detach FETCH_HEAD
+          for ($try = 1; $try -le 4; $try++) {
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($try -eq 4) { throw 'Submodule init failed' }
+            Start-Sleep -Seconds ($try * 10)
+          }
+          if (Test-Path submodules/telegram-ios) { Remove-Item -Recurse -Force submodules/telegram-ios }
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+
+      - name: Install Swift 6.4.4, stage TELEGRAM_ENGINE, and probe packages
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $py = (Get-Command python -CommandType Application -ErrorAction Stop | Where-Object { $_.Source -notlike '*WindowsApps*' } | Select-Object -First 1).Source
+          if (!$py) { $py = (Get-ChildItem "$env:LOCALAPPDATA\Programs\Python", "C:\hostedtoolcache\windows\Python" -Filter python.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
+          if (!$py) { throw 'real python.exe not found' }
+          & $py --version
+          $url = 'https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe'
+          $sha = 'EAD2FD8269437D2FBB993F076F05D04824A93B685F0D290D0CEDF4C35A51A525'
+          $installer = Join-Path $env:RUNNER_TEMP 'swift-6.4.4.exe'
+          Invoke-WebRequest -Uri $url -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $sha) { throw 'checksum mismatch' }
+          $proc = Start-Process $installer -ArgumentList '-quiet', '-norestart' -PassThru -Wait
+          if ($proc.ExitCode -ne 0) { throw "Swift install failed $($proc.ExitCode)" }
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + $env:Path
+          foreach ($key in 'DEVELOPER_DIR', 'SDKROOT', 'SWIFTSDKROOT', 'SWIFT_TOOLCHAIN') {
+            $value = [Environment]::GetEnvironmentVariable($key, 'User')
+            if (!$value) { $value = [Environment]::GetEnvironmentVariable($key, 'Machine') }
+            if ($value) { [Environment]::SetEnvironmentVariable($key, $value, 'Process') }
+          }
+          swift --version
+          whoami /priv | Select-String -Pattern 'SeBackupPrivilege|SeRestorePrivilege'
+          $engine = (& $py -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())').Trim() + '/e'
+          & $py -B tools/engine/stage.py $engine
+          if ($LASTEXITCODE -ne 0) { throw "stage.py failed ($LASTEXITCODE)" }
+          $env:TELEGRAM_ENGINE = $engine
+          Get-ChildItem "$engine/cache" -Filter "lean-*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+          Push-Location $engine
+          cargo build --release --manifest-path native/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "cargo build native failed ($LASTEXITCODE)" }
+          Pop-Location
+          Write-Host "ENGINE_READY=$engine"
+          $cxxFlags = @('-Xcxx', '-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH')
+          $pkgs = '${{ matrix.shard.pkgs }}'.Split(' ')
+          $failedPkgs = 0
+          foreach ($pkg in $pkgs) {
+            Write-Host "===== PKG: $pkg START ====="
+            $p = "packages/$pkg"
+            $s = ".build/p-$pkg"
+            $buildOut = swift build --build-tests --package-path $p --scratch-path $s @cxxFlags 2>&1
+            $bExit = $LASTEXITCODE
+            if ($bExit -ne 0) {
+              $buildOut | Select-String -Pattern 'error:|fatal error:' | Select-Object -First 30 | ForEach-Object { Write-Host "FACT BUILD $pkg $_" }
+              Write-Host "FACT RESULT $pkg BUILD_FAILED exit=$bExit"
+              $failedPkgs++
+              continue
+            }
+            Write-Host "FACT BUILD $pkg OK"
+            $listOut = swift test list --skip-build --package-path $p --scratch-path $s @cxxFlags 2>$null
+            $classes = @($listOut | ForEach-Object { $_ -replace '\r', '' } | Where-Object { $_ -match '^([A-Za-z0-9_]+\.[A-Za-z0-9_]+)' } | ForEach-Object { $Matches[1] } | Sort-Object -Unique)
+            Write-Host "FACT CLASSES $pkg count=$($classes.Count)"
+            $bad = 0
+            foreach ($c in $classes) {
+              $tOut = swift test --skip-build --package-path $p --scratch-path $s @cxxFlags --filter "$c/" 2>&1
+              $tExit = $LASTEXITCODE
+              $summary = ($tOut | Select-String -Pattern 'Executed \d+ tests?|Test run with \d+' | Select-Object -Last 2) -join '; '
+              Write-Host "FACT CLASS $pkg $c exit=$tExit $summary"
+              if ($tExit -ne 0) {
+                $tOut | Select-String -Pattern 'error:|Fatal|crashed|failed' | Select-Object -Last 15 | ForEach-Object { Write-Host "FACT    $_" }
+                $bad++
+              }
+            }
+            Write-Host "FACT RESULT $pkg TEST_BAD=$bad"
+            if ($bad -ne 0) { $failedPkgs++ }
+          }
+          Write-Host "SHARD_FAILED=$failedPkgs"
