@@ -39,17 +39,9 @@ public struct LinuxWindowDetails: Equatable {
     }
 
     func info(in layout: LinuxDisplayLayout) -> PlatformWindowInfo? {
-        guard window.processIdentifier > 0, window.isTopLevel, window.isVisible, !window.isHidden, !window.isMinimized,
-              !frameBounds.isEmpty, let frame = layout.frame(of: frameBounds) else { return nil }
-        return PlatformWindowInfo(processIdentifier: window.processIdentifier,
-                                  layer: isAbove || window.isUtility ? 3 : 0,
-                                  ownerName: Self.text(window.applicationName),
-                                  title: Self.text(title),
-                                  frame: frame)
-    }
-
-    private static func text(_ value: String?) -> String? {
-        value.flatMap { $0.isEmpty ? nil : $0 }
+        PlatformWindowInfo.make(processIdentifier: window.processIdentifier, isTopLevel: window.isTopLevel, isVisible: window.isVisible,
+                                isObscured: window.isHidden, isMinimized: window.isMinimized, isFloating: isAbove || window.isUtility,
+                                boundsEmpty: frameBounds.isEmpty, ownerName: window.applicationName, title: title, frame: layout.frame(of: frameBounds))
     }
 }
 
@@ -59,7 +51,8 @@ public protocol LinuxWindowSource: AnyObject {
 
 extension LinuxWindowSource {
     func info(number: Int, in layout: LinuxDisplayLayout) -> PlatformWindowInfo? {
-        guard number > 0, let details = window(UInt(number)), details.window.handle == UInt(number) else { return nil }
+        guard let details = number > 0 ? window(UInt(number)) : nil,
+              PlatformWindowInfo.matches(handle: details.window.handle, number: number) else { return nil }
         return details.info(in: layout)
     }
 }

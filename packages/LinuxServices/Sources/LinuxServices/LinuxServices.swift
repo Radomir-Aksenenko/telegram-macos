@@ -15,21 +15,29 @@ public enum LinuxServices {
         public var passkeys: PlatformPasskeys?
         public var captureDevices: PlatformCaptureDevices?
         public var input: PlatformInput?
+        public var displays: LinuxDisplaySource?
+        public var windows: LinuxWindowSource?
 
         public init(geocoder: URL? = nil, transport: @escaping LinuxGeocoder.Transport = LinuxGeocoder.http,
                     glass: (host: LinuxGlassHost, capability: LinuxGlassMode)? = nil, sharing: DesktopShareTransport? = nil,
-                    hyprland: ((String) -> String)? = nil, network: PlatformNetwork? = nil, passkeys: PlatformPasskeys? = nil, captureDevices: PlatformCaptureDevices? = nil, input: PlatformInput? = nil) {
+                    hyprland: ((String) -> String)? = nil, network: PlatformNetwork? = nil, passkeys: PlatformPasskeys? = nil,
+                    captureDevices: PlatformCaptureDevices? = nil, input: PlatformInput? = nil,
+                    displays: LinuxDisplaySource? = nil, windows: LinuxWindowSource? = nil) {
             (self.geocoder, self.transport, self.glass) = (geocoder, transport, glass)
             (self.sharing, self.hyprland) = (sharing, hyprland)
             (self.network, self.passkeys, self.captureDevices, self.input) = (network, passkeys, captureDevices, input)
+            (self.displays, self.windows) = (displays, windows)
         }
     }
 
     private static var installed: PlatformServicing?
 
     public static func base(isolatedHelpers: IsolatedBackend, options: Options = Options()) -> PlatformServicing {
-        Platform.headless(
+        let windowSource = options.windows ?? LinuxX11WindowSource.system()
+        let screens = options.displays.map { LinuxScreens(source: $0, windows: windowSource) }
+        return Platform.headless(
             isolatedHelpers: isolatedHelpers,
+            screens: screens,
             input: options.input,
             network: options.network,
             passkeys: options.passkeys,

@@ -18,16 +18,8 @@ public struct LinuxRect: Equatable {
         width <= 0 || height <= 0
     }
 
-    public func contains(x: Double, y: Double) -> Bool {
-        x >= self.x && x < self.x + width && y >= self.y && y < self.y + height
-    }
-
-    public func intersection(_ other: LinuxRect) -> LinuxRect {
-        let left = max(x, other.x)
-        let top = max(y, other.y)
-        let right = min(x + width, other.x + other.width)
-        let bottom = min(y + height, other.y + other.height)
-        return LinuxRect(x: left, y: top, width: right - left, height: bottom - top)
+    var windowBounds: PlatformWindowBounds {
+        PlatformWindowBounds(left: x, top: y, right: x + width, bottom: y + height)
     }
 }
 
@@ -119,18 +111,7 @@ public struct LinuxDisplayLayout: Equatable {
     }
 
     private func index(for window: LinuxRect) -> Int? {
-        guard !window.isEmpty else { return monitors.firstIndex { $0.geometry.contains(x: window.x, y: window.y) } }
-        var best: Int?
-        var bestArea = 0.0
-        for (index, monitor) in monitors.enumerated() {
-            let overlap = monitor.geometry.intersection(window)
-            let area = overlap.width * overlap.height
-            if area > bestArea {
-                best = index
-                bestArea = area
-            }
-        }
-        return best
+        PlatformWindowBounds.screenIndex(for: window.windowBounds, in: monitors.map(\.geometry.windowBounds))
     }
 
     private static func origins(_ monitors: [LinuxMonitor]) -> [CGPoint] {
