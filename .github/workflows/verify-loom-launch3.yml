@@ -1,4 +1,4 @@
-name: Verify Loom RTL Page Leave on Ubuntu 24.04
+name: Verify Loom KeptTimer Underflow on Ubuntu 24.04
 
 on:
   push:
@@ -13,13 +13,13 @@ concurrency:
 
 jobs:
   verify:
-    name: PageTests + unsafe-diff + mutation
+    name: ScreenTimersTests + unsafe-diff + mutations
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - name: Clone Radomir-Aksenenko/Loom launch/rtl-page-leave
+      - name: Clone Radomir-Aksenenko/Loom launch/kept-timer-underflow
         run: |
-          git clone --no-tags --depth 20 --branch launch/rtl-page-leave https://github.com/Radomir-Aksenenko/Loom.git loom
+          git clone --no-tags --depth 20 --branch launch/kept-timer-underflow https://github.com/Radomir-Aksenenko/Loom.git loom
           git -C loom log --oneline -n 3
       - name: Check unsafe-diff
         working-directory: loom
@@ -44,25 +44,50 @@ jobs:
       - name: Build libloom_gpui
         working-directory: loom/Devkit/gpui
         run: cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C link-arg=-Wl,-soname,libloom_gpui.so
-      - name: Run PageTests (fixed)
+      - name: Run ScreenTimersTests (fixed)
         working-directory: loom
         env:
           LOOM_HOST_LIBRARY: ${{ github.workspace }}/loom/Devkit/gpui/target/release
           LD_LIBRARY_PATH: ${{ github.workspace }}/loom/Devkit/gpui/target/release
-        run: swift test --package-path Devkit/desktop --filter 'PageTests|PageSectionsTests'
-      - name: Verify mutation fails on base Pages.swift
+        run: swift test --package-path Devkit/desktop --filter ScreenTimersTests
+      - name: Run 2 individual mutation checks
         working-directory: loom
         env:
           LOOM_HOST_LIBRARY: ${{ github.workspace }}/loom/Devkit/gpui/target/release
           LD_LIBRARY_PATH: ${{ github.workspace }}/loom/Devkit/gpui/target/release
         run: |
-          cp Devkit/desktop/Sources/LoomDesktop/Pages.swift /tmp/Pages.fixed.swift
-          git show 517d7b292:Devkit/desktop/Sources/LoomDesktop/Pages.swift > Devkit/desktop/Sources/LoomDesktop/Pages.swift
-          if swift test --package-path Devkit/desktop --filter 'testARightToLeftPageLeavesToTheOtherSide'; then
-            echo "ERROR: test unexpectedly passed on unfixed base!"
-            cp /tmp/Pages.fixed.swift Devkit/desktop/Sources/LoomDesktop/Pages.swift
-            exit 1
-          else
-            echo "KILLED: away-without-forward (failed on base 517d7b292 as expected)"
-          fi
-          cp /tmp/Pages.fixed.swift Devkit/desktop/Sources/LoomDesktop/Pages.swift
+          python3 - <<'PY'
+          import pathlib, subprocess, sys
+          path = pathlib.Path("Devkit/desktop/Sources/LoomDesktop/ScreenTimers.swift")
+          fixed = path.read_text()
+          mutations = [
+              (
+                  "unguarded-uint64-underflow",
+                  "let late = elapsed > target ? Double(elapsed - target) / 1e9 : 0",
+                  "let late = Double(elapsed - target) / 1e9",
+              ),
+              (
+                  "missing-plus-one-beat",
+                  "return due + interval * ((late / interval).rounded(.down) + 1)",
+                  "return due + interval * (late / interval).rounded(.down)",
+              ),
+          ]
+          try:
+              for name, new, old in mutations:
+                  assert fixed.count(new) == 1, f"expected 1 match for {name}"
+                  path.write_text(fixed.replace(new, old, 1))
+                  res = subprocess.run(
+                      ["swift", "test", "--package-path", "Devkit/desktop", "--filter", "testAnEarlyKeptTimerDoesNotUnderflowAndKeepsItsBeat"],
+                      capture_output=True, text=True,
+                  )
+                  if res.returncode == 0:
+                      print(f"FAIL (survived): {name}")
+                      sys.exit(1)
+                  print(f"KILLED: {name} (exit={res.returncode})")
+                  for line in (res.stdout + "\n" + res.stderr).splitlines():
+                      if any(k in line for k in ("Fatal error", "overflow", "XCTAssert", "failed", "Illegal instruction")):
+                          print("  " + line)
+          finally:
+              path.write_text(fixed)
+          print("ALL 2/2 MUTATIONS KILLED")
+          PY
