@@ -1,6 +1,15 @@
 import Foundation
 import PlatformServices
 
+public protocol LinuxWindowStacking: AnyObject {
+    func windowNumber(at screenPoint: CGPoint, below number: Int, in layout: LinuxDisplayLayout) -> Int
+}
+
+public protocol LinuxDisplaySource: AnyObject {
+    func currentMonitors() -> [LinuxMonitor]
+    func observeDisplayChanges(_ handler: @escaping () -> Void) -> PlatformObservation
+}
+
 public struct LinuxRect: Equatable {
     public let x: Double
     public let y: Double
@@ -195,11 +204,6 @@ public struct LinuxDisplayLayout: Equatable {
     }
 }
 
-public protocol LinuxDisplaySource: AnyObject {
-    func currentMonitors() -> [LinuxMonitor]
-    func observeDisplayChanges(_ handler: @escaping () -> Void) -> PlatformObservation
-}
-
 public typealias LinuxScreens = PlatformScreensStore<LinuxDisplayLayout>
 
 public extension PlatformScreensStore where Layout == LinuxDisplayLayout {
@@ -209,6 +213,7 @@ public extension PlatformScreensStore where Layout == LinuxDisplayLayout {
             readLayout: { LinuxDisplayLayout(source.currentMonitors(), logicalBounds: true) },
             readScreens: { $0.screens },
             readWindow: { number, layout in windows?.info(number: number, in: layout) },
+            readWindowNumber: { point, number, layout in (windows as? LinuxWindowStacking)?.windowNumber(at: point, below: number, in: layout) ?? 0 },
             observeChanges: source.observeDisplayChanges
         )
     }
