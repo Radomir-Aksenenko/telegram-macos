@@ -1,0 +1,99 @@
+name: Verify tg-win1
+on:
+  push:
+    branches: [ci/verify-tg-win1]
+permissions:
+  contents: read
+concurrency:
+  group: verify-tg-win1-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - name: Engine
+        run: |
+          PY=python3; command -v python3 >/dev/null || PY=python
+          engine="$($PY -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          "$PY" -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: Build and Test Packages
+        run: |
+          set +e +o pipefail
+          [ "$RUNNER_OS" = Windows ] && F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          PY=python3; command -v python3 >/dev/null || PY=python
+          overall=0
+          for PKG in SceneEffects HiddenChats Strings ApiCredentials; do
+            echo "::group::=== $PKG ==="
+            echo "FACT PKG $PKG START"
+            P="packages/$PKG"
+            S=".build/p-$PKG"
+            ok=0
+            for n in 1 2; do
+              swift build --build-tests --package-path "$P" --scratch-path "$S" $F > "build-$PKG.log" 2>&1; r=$?
+              sed 's/\x1b\[[0-9;]*m//g' "build-$PKG.log" | grep -aE "error:|Build complete" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT BUILD $PKG $n /" | head -40
+              [ $r = 0 ] && ok=1 && break
+            done
+            if [ $ok = 0 ]; then
+              echo "FACT RESULT $PKG BUILD_FAILED"
+              overall=1
+              echo "::endgroup::"
+              continue
+            fi
+            bad=0
+            for c in $(swift test list --skip-build --package-path "$P" --scratch-path "$S" $F 2>/dev/null | tr -d '\r' | grep -oE "^[A-Za-z]+\.[A-Za-z0-9]+" | sort -u); do
+              timeout 300 swift test --skip-build --package-path "$P" --scratch-path "$S" $F --filter "$c/" > "one-$PKG.log" 2>&1; r=$?
+              echo "FACT CLASS $PKG $c exit=$r $(grep -aoE "Executed [1-9][0-9]* tests?, with.*failures?|Test run with [1-9].*" "one-$PKG.log" | sort -u | tr '\n' ';')"
+              [ $r = 0 ] || { grep -aE "error:|Fatal|crashed|failed" "one-$PKG.log" | cut -c1-400 | tail -20 | sed "s/^/FACT    /"; bad=1; }
+            done
+            echo "FACT RESULT $PKG TEST_EXIT=$bad"
+            [ $bad = 0 ] || overall=1
+            echo "::endgroup::"
+          done
+          if [ "$RUNNER_OS" = Linux ]; then
+            echo "::group::=== test-linux-packages ==="
+            "$PY" -B tools/test-linux-packages SceneEffects HiddenChats Strings ApiCredentials || overall=1
+            echo "::endgroup::"
+          fi
+          exit $overall
