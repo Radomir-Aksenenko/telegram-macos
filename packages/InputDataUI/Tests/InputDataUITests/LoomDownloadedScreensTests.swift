@@ -77,4 +77,20 @@ final class LoomDownloadedScreensTests: XCTestCase {
         XCTAssertEqual(screens.map(\.id), [id])
         XCTAssertEqual(screens.first?.url.pathExtension, "loomb")
     }
+
+    func testEmbeddedScreenReloadsThroughSharedHelperAndChecksSkinGeneration() throws {
+        let environment = LoomUIEnvironment { LoomUIContext(theme: .light, localize: { $0 }) }
+        let embedded = try XCTUnwrap(LoomEmbeddedScreen(.bundled(id: id, bundle: bundle), environment: environment, account: nil, frame: NSRect(x: 0, y: 0, width: 200, height: 100)))
+        XCTAssertEqual(embedded.document, try document(Self.bundledSource))
+        let downloaded = try binary(Self.downloadedSource)
+        let id = self.id
+        LoomDownloadedScreens.provider = { $0 == id ? downloaded : nil }
+        LoomDownloadedScreens.didChange([id])
+        XCTAssertEqual(embedded.document, try document(Self.downloadedSource))
+        var generation = LoomSkinHost.generation
+        XCTAssertFalse(LoomScreenSource.takeLiveChange(embedded.document, currentDocument: embedded.document, origin: .bundled, currentOrigin: .bundled, skinGeneration: &generation))
+        generation &-= 1
+        XCTAssertTrue(LoomScreenSource.takeLiveChange(embedded.document, currentDocument: embedded.document, origin: .bundled, currentOrigin: .bundled, skinGeneration: &generation))
+        XCTAssertEqual(generation, LoomSkinHost.generation)
+    }
 }

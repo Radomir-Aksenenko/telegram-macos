@@ -30,10 +30,8 @@ public final class LoomEmbeddedScreen {
     private var appliedAppearance: Appearance
     private var appliedThemeAndLanguage: (theme: ObjectIdentifier, language: ObjectIdentifier)
     private let appearanceDisposable = MetaDisposable()
-    private(set) var overrideSubscription: LoomOverrideWatcher.Subscription?
-    #if DEBUG
-    private var checkoutSubscription: LoomLiveRevisions.Subscription?
-    #endif
+    private var liveReload: LoomScreenSource.LiveReload?
+    var overrideSubscription: LoomOverrideWatcher.Subscription? { liveReload?.override }
     static let live = NSHashTable<LoomEmbeddedScreen>.weakObjects()
 
     public static var visible: [LoomEmbeddedScreen] {
@@ -77,26 +75,15 @@ public final class LoomEmbeddedScreen {
         if let mediaMeasure { view.mediaMeasure = mediaMeasure }
         view.applyScreenDefaults(from: resolved.document)
         view.hostedViewsFollowScroll = true
-        view.shouldScroll = { [weak self, weak view] event in
-            if (view?.window as? HandlerWindow)?.inLiveSwiping == true { return false }
-            return event.platformEvent.flatMap { self?.externalScroll?($0) } != true
-        }
+        view.shouldScroll = LoomScreenSource.shouldScroll(view) { [weak self] in self?.externalScroll?($0) }
         view.onEmit = { [weak self] in self?.onEvent?($0, $1) }
 
         appearanceDisposable.set((appearance |> deliverOnMainQueue).start(next: { [weak self] appearance in
             if let self, let refresh = self.prepareAppearance(appearance) { self.applyPreparedAppearance(refresh) }
         }))
-        if let watched = resolved.watched, let directory = resolver.directory {
-            overrideSubscription = source.observeOverrides(id: watched.id, bundled: watched.bundled, resolver: resolver, directory: directory) { [weak self] document, origin in
-                self?.applyOverride(document, origin: origin, id: watched.id)
-            }
+        liveReload = source.observeLiveReload(watched: resolved.watched, resolver: resolver) { [weak self] document, origin, id in
+            self?.applyOverride(document, origin: origin, id: id)
         }
-        #if DEBUG
-        checkoutSubscription = source.observeCheckout { [weak self] in
-            guard let self, let reloaded = source.resolveReload(with: resolver, refreshUserPrelude: true) else { return }
-            self.applyOverride(reloaded.document, origin: reloaded.origin, id: reloaded.id)
-        }
-        #endif
         view.startSources()
         if rendersInitially { view.updateNow() }
         view.handle("appear")
@@ -129,12 +116,7 @@ public final class LoomEmbeddedScreen {
         let languageChanged = appliedThemeAndLanguage.language != identities.language
         appliedAppearance = appearance
         appliedThemeAndLanguage = identities
-        let base: LoomUIContext
-        if let override = presentationOverride, override !== appearance.presentation, let context = Self.overrideContext(override, language: appearance.language) {
-            base = context
-        } else {
-            base = languageChanged ? environment.refresh() : environment.refreshTheme()
-        }
+        let base = LoomScreenSource.overriddenContext(presentationOverride, appearance: appearance) { languageChanged ? environment.refresh() : environment.refreshTheme() }
         let context = languageChanged
             ? source.viewContext(base, document: document, origin: origin, libraries: libraries, resolver: environment.resolver)
             : styled(base)
@@ -146,11 +128,7 @@ public final class LoomEmbeddedScreen {
     }
 
     private func applyPresentationOverride() {
-        if let override = presentationOverride, override !== appliedAppearance.presentation, let context = Self.overrideContext(override, language: appliedAppearance.language) {
-            view.update(theme: styled(context))
-        } else {
-            view.update(theme: styled(environment.currentContext))
-        }
+        view.update(theme: styled(LoomScreenSource.overriddenContext(presentationOverride, appearance: appliedAppearance) { environment.currentContext }))
     }
 
     private static weak var overridePresentation: TelegramPresentationTheme?
@@ -181,17 +159,12 @@ public final class LoomEmbeddedScreen {
     }
 
     static func reloadDownloadedScreens(_ ids: Set<String>) {
-        for screen in live.allObjects {
-            guard let id = screen.source.id, ids.contains(id), case .bundled = screen.source,
-                  let reloaded = screen.source.resolveReload(with: screen.environment.resolver) else { continue }
-            screen.applyOverride(reloaded.document, origin: reloaded.origin, id: reloaded.id)
-        }
+        LoomScreenSource.reloadDownloaded(ids, in: live.allObjects, source: \.source, resolver: \.environment.resolver) { $0.applyOverride($1, origin: $2, id: $3) }
     }
 
     private func applyOverride(_ document: Document, origin: LoomScreenOrigin, id: String) {
         guard LoomScreenSource.acceptsOverride(origin, id: id) else { return }
-        guard document != self.document || self.origin != origin || skinGeneration != LoomSkinHost.generation else { return }
-        skinGeneration = LoomSkinHost.generation
+        guard LoomScreenSource.takeLiveChange(document, currentDocument: self.document, origin: origin, currentOrigin: self.origin, skinGeneration: &skinGeneration) else { return }
         self.document = document
         self.origin = origin
         view.trust = trust

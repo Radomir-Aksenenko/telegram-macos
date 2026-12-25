@@ -407,6 +407,51 @@ public enum LoomScreenSource {
         return observation
     }
     #endif
+    struct LiveReload {
+        let override: LoomOverrideWatcher.Subscription?
+        #if DEBUG
+        let checkout: LoomLiveRevisions.Subscription?
+        #endif
+    }
+    func observeLiveReload(watched: (id: String, bundled: Document)?, resolver: LoomScreenResolver, apply: @escaping (Document, LoomScreenOrigin, String) -> Void) -> LiveReload {
+        let override = watched.flatMap { watched in
+            resolver.directory.map { dir in
+                observeOverrides(id: watched.id, bundled: watched.bundled, resolver: resolver, directory: dir) { apply($0, $1, watched.id) }
+            }
+        }
+        #if DEBUG
+        let checkout = observeCheckout {
+            guard let reloaded = self.resolveReload(with: resolver, refreshUserPrelude: true) else { return }
+            apply(reloaded.document, reloaded.origin, reloaded.id)
+        }
+        return LiveReload(override: override, checkout: checkout)
+        #else
+        return LiveReload(override: override)
+        #endif
+    }
+    static func reloadDownloaded<Screen: AnyObject>(_ ids: Set<String>, in screens: [Screen], source: (Screen) -> LoomScreenSource, resolver: (Screen) -> LoomScreenResolver, apply: (Screen, Document, LoomScreenOrigin, String) -> Void) {
+        for screen in screens {
+            let current = source(screen)
+            guard let id = current.id, ids.contains(id), case .bundled = current, let reloaded = current.resolveReload(with: resolver(screen)) else { continue }
+            apply(screen, reloaded.document, reloaded.origin, reloaded.id)
+        }
+    }
+    static func shouldScroll(_ view: LoomView, externalScroll: @escaping (PlatformInputEvent) -> Bool?) -> (LoomInputEvent) -> Bool {
+        { [weak view] event in
+            if (view?.window as? HandlerWindow)?.inLiveSwiping == true { return false }
+            return event.platformEvent.flatMap(externalScroll) != true
+        }
+    }
+    static func overriddenContext(_ presentation: TelegramPresentationTheme?, appearance: Appearance, fallback: () -> LoomUIContext) -> LoomUIContext {
+        guard let presentation, presentation !== appearance.presentation,
+              let context = LoomEmbeddedScreen.overrideContext(presentation, language: appearance.language) else { return fallback() }
+        return context
+    }
+    static func takeLiveChange(_ document: Document, currentDocument: Document, origin: LoomScreenOrigin, currentOrigin: LoomScreenOrigin, skinGeneration: inout Int) -> Bool {
+        guard document != currentDocument || origin != currentOrigin || skinGeneration != LoomSkinHost.generation else { return false }
+        skinGeneration = LoomSkinHost.generation
+        return true
+    }
     func observeOverrides(id: String, bundled: Document, resolver: LoomScreenResolver, directory: URL, apply: @escaping (Document, LoomScreenOrigin) -> Void) -> LoomOverrideWatcher.Subscription {
         LoomOverrideWatcher.shared(directory).observe(id: id, prepare: {
             #if DEBUG
@@ -596,9 +641,8 @@ open class LoomScreenController: LoomScreenHost, TrailingOverlayAdaptable {
     var aboveNativesInScrolls = false
     public var scrollElasticity: LoomScrollElasticity = .automatic { didSet { loomView?.scrollElasticity = scrollElasticity } }
     private let source: LoomScreenSource
-    private var overrideSubscription: LoomOverrideWatcher.Subscription?
+    private var liveReload: LoomScreenSource.LiveReload?
     #if DEBUG
-    private var checkoutSubscription: LoomLiveRevisions.Subscription?
     var liveReopen: LoomLiveReopen?
     #endif
     open override var containerCornerRadius: CGFloat { meta["containerCornerRadius"]?.asDouble ?? super.containerCornerRadius }
@@ -800,19 +844,10 @@ open class LoomScreenController: LoomScreenHost, TrailingOverlayAdaptable {
         titleText = meta["title"]?.asString
         if let height = meta["barHeight"]?.asDouble { barHeight = CGFloat(height) }
         traceStep("super")
-        if let watched = resolved.watched, let dir = environment.resolver.directory {
-            overrideSubscription = source.observeOverrides(id: watched.id, bundled: watched.bundled, resolver: environment.resolver, directory: dir) { [weak self] document, origin in
-                self?.applyOverride(document, origin, id: watched.id)
-            }
+        liveReload = source.observeLiveReload(watched: resolved.watched, resolver: environment.resolver) { [weak self] document, origin, id in
+            self?.applyOverride(document, origin, id: id)
         }
         traceStep("watch")
-        #if DEBUG
-        checkoutSubscription = source.observeCheckout { [weak self] in
-            guard let self, let reloaded = source.resolveReload(with: environment.resolver, refreshUserPrelude: true) else { return }
-            self.applyOverride(reloaded.document, reloaded.origin, id: reloaded.id)
-        }
-        traceStep("observe")
-        #endif
     }
     public var titleText: String? { didSet { if isLoaded() { barTitle = defaultBarTitle } } }
     private var appliedStateTitle: String?
@@ -901,10 +936,7 @@ open class LoomScreenController: LoomScreenHost, TrailingOverlayAdaptable {
         if hasClearBackground { self.backgroundColor = .clear }
         syncScrollElasticity()
         view.scrollElasticity = scrollElasticity
-        view.shouldScroll = { [weak self, weak view] event in
-            if (view?.window as? HandlerWindow)?.inLiveSwiping == true { return false }
-            return event.platformEvent.flatMap { self?.pageExternalScroll?($0) } != true
-        }
+        view.shouldScroll = LoomScreenSource.shouldScroll(view) { [weak self] in self?.pageExternalScroll?($0) }
         view.hostedViewsFollowScroll = true
         view.nativesFollowPaintOrder = meta["nativesFollowPaintOrder"]?.isTruthy == true
         if document.handlers.contains(where: { $0.name == "hostResized" }) {
@@ -1005,11 +1037,7 @@ open class LoomScreenController: LoomScreenHost, TrailingOverlayAdaptable {
         }
     }
     static func reloadDownloadedScreens(_ ids: Set<String>) {
-        for screen in live.allObjects {
-            guard let id = screen.source.id, ids.contains(id), case .bundled = screen.source,
-                  let reloaded = screen.source.resolveReload(with: screen.environment.resolver) else { continue }
-            screen.applyOverride(reloaded.document, reloaded.origin, id: reloaded.id)
-        }
+        LoomScreenSource.reloadDownloaded(ids, in: live.allObjects, source: \.source, resolver: \.environment.resolver) { $0.applyOverride($1, $2, id: $3) }
     }
     #if DEBUG
     public func replaceDocument(_ document: Document) { applyOverride(document, origin, id: source.id ?? "") }
@@ -1018,8 +1046,7 @@ open class LoomScreenController: LoomScreenHost, TrailingOverlayAdaptable {
     private func applyOverride(_ doc: Document, _ origin: LoomScreenOrigin, id: String) {
         guard LoomScreenSource.acceptsOverride(origin, id: id) else { return }
         if let url = origin.userChangeURL, let dropped, dropped.url == url, (try? Data(contentsOf: url)) == dropped.data { return }
-        guard doc != document || self.origin != origin || skinGeneration != LoomSkinHost.generation else { return }
-        skinGeneration = LoomSkinHost.generation
+        guard LoomScreenSource.takeLiveChange(doc, currentDocument: document, origin: origin, currentOrigin: self.origin, skinGeneration: &skinGeneration) else { return }
         #if DEBUG
         if !LoomView.isReplacingAppearance, reopenForLiveMeta(doc) { return }
         let previousMeta = document.meta
@@ -1347,8 +1374,7 @@ open class LoomScreenController: LoomScreenHost, TrailingOverlayAdaptable {
         LoomSkinHost.apply(overridden(base), id: source.id, document: document, origin: origin)
     }
     private func overridden(_ base: LoomUIContext) -> LoomUIContext {
-        guard let presentationOverride, presentationOverride !== appAppearance.presentation else { return base }
-        return LoomEmbeddedScreen.overrideContext(presentationOverride, language: appAppearance.language) ?? base
+        LoomScreenSource.overriddenContext(presentationOverride, appearance: appAppearance) { base }
     }
     private func viewContext(_ base: LoomUIContext) -> LoomUIContext {
         let store = document.functions.contains { $0.hasPrefix("store.") } ? LoomScreenController.storeLibraries?(self) : nil
