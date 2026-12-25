@@ -1,0 +1,114 @@
+name: Diag RichTextEditorViews Win vs Linux
+
+'on':
+  push:
+    branches: [ci/diag-rt-2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diag-rt-2-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  diag:
+    if: github.repository == 'Radomir-Aksenenko/telegram-macos'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true && git config --global url."https://github.com/".insteadOf "git@github.com:"
+      - name: Checkout
+        run: |
+          set -euo pipefail
+          git init --quiet .
+          git remote add origin https://github.com/TelegramMessenger/telegram-macos.git
+          git fetch --quiet --depth=1 --no-tags origin b6e6e4bf8a1b1ddaff32d1cc9eda1e1c715c28f5
+          git checkout -q --detach FETCH_HEAD
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Linux libs
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm
+      - name: Patch diag and run
+        run: |
+          set -euo pipefail
+          PY=""
+          for cand in python3 python; do
+            p="$(command -v "$cand" 2>/dev/null || true)"
+            if [ -n "$p" ] && [[ "$p" != *WindowsApps* ]]; then PY="$p"; break; fi
+          done
+          if [ -z "$PY" ]; then
+            PY="$(find /c/hostedtoolcache/windows/Python "$LOCALAPPDATA/Programs/Python" -maxdepth 3 -name python.exe 2>/dev/null | head -n 1 || true)"
+          fi
+          [ -n "$PY" ] || { echo "python not found"; exit 1; }
+          "$PY" - << 'PYEOF'
+          from pathlib import Path
+          def patch(path, old, new):
+              p = Path(path)
+              s = p.read_text(encoding="utf-8")
+              assert old in s, f"missing in {path}: {old[:80]}"
+              p.write_text(s.replace(old, new, 1), encoding="utf-8")
+          # BlockLayout.swift: print to stderr unconditionally before preconditionFailure
+          patch(
+              "packages/RichTextEditorViews/Sources/RichTextEditorViews/Layout/BlockLayout.swift",
+              'guard let flow = Platform.textEditors?.makeFlow(attributedString, width: width) else { preconditionFailure("The rich editor needs a text flow") }',
+              'let _e = Platform.textEditors; let _f = _e?.makeFlow(attributedString, width: width); guard let flow = _f else { let _es = _e.map { String(describing: ObjectIdentifier($0)) } ?? "NIL"; let _fs = _f == nil ? "NIL" : "OK"; let _msg = "DIAG_BL ed=\(_es) f=\(_fs) w=\(width) len=\(attributedString.length) str=\(attributedString.string.debugDescription)\\n"; FileHandle.standardError.write(Data(_msg.utf8)); preconditionFailure("The rich editor needs a text flow") }'
+          )
+          # Also track when Platform.textEditors becomes nil or makeFlow fails via showInWindow / prepareTestPlatform
+          patch(
+              "packages/RichTextEditorViews/Tests/RichTextEditorViewsTests/Support/CanvasTestHelpers.swift",
+              'func shownParagraph(_ attribute: Any?, _ expected: PlatformParagraph) -> PlatformParagraph? {\n    (attribute as? NSObject)?.isEqual(expected.attribute) == true ? expected : nil\n}',
+              'func shownParagraph(_ attribute: Any?, _ expected: PlatformParagraph) -> PlatformParagraph? {\n    let eq = (attribute as? NSObject)?.isEqual(expected.attribute)\n    let res = eq == true ? expected : nil\n    if res == nil { let _msg = "DIAG_SP attrType=\(type(of: attribute as Any)) isNSObj=\(attribute is NSObject) eq=\(String(describing: eq)) expAttrType=\(type(of: expected.attribute)) attr=\(String(describing: attribute)) exp=\(String(describing: expected.attribute))\\n"; FileHandle.standardError.write(Data(_msg.utf8)) }\n    return res\n}'
+          )
+          patch(
+              "packages/RichTextEditorViews/Tests/RichTextEditorViewsTests/Support/CanvasTestHelpers.swift",
+              'func showInWindow(_ view: TestHostView) -> TestWindow {\n    let window = makeTestWindow()',
+              'func showInWindow(_ view: TestHostView) -> TestWindow {\n    let _es = Platform.textEditors.map { String(describing: ObjectIdentifier($0)) } ?? "NIL"\n    FileHandle.standardError.write(Data("DIAG_SHOW before ed=\(_es)\\n".utf8))\n    let window = makeTestWindow()'
+          )
+          patch(
+              "packages/RichTextEditorViews/Tests/RichTextEditorViewsTests/Support/CanvasTestHelpers.swift",
+              '    window.makeFirstResponder(view)\n    return window',
+              '    window.makeFirstResponder(view)\n    let _es2 = Platform.textEditors.map { String(describing: ObjectIdentifier($0)) } ?? "NIL"\n    FileHandle.standardError.write(Data("DIAG_SHOW after ed=\(_es2)\\n".utf8))\n    return window'
+          )
+          patch(
+              "packages/RichTextEditorViews/Tests/RichTextEditorViewsTests/Support/PortableTestSupport.swift",
+              'func makeFlow(_ text: NSAttributedString, width: CGFloat) -> PlatformTextFlow? { TestTextFlow(text, width: width) }',
+              'func makeFlow(_ text: NSAttributedString, width: CGFloat) -> PlatformTextFlow? { let flow = TestTextFlow(text, width: width); FileHandle.standardError.write(Data("DIAG_MF ok w=\(width) len=\(text.length)\\n".utf8)); return flow }'
+          )
+          patch(
+              "packages/RichTextEditorViews/Tests/RichTextEditorViewsTests/EmojiTests.swift",
+              '        editor.view.scroll(try XCTUnwrap(editor.view.element(withId: "editor-scroll")), toOffset: max(0, emojiFrame.minY - 20), animated: false)\n        XCTAssertTrue(try XCTUnwrap(editor.canvas.scrolledRect).intersects(emojiFrame))',
+              '        let sc = try XCTUnwrap(editor.view.element(withId: "editor-scroll"))\n        FileHandle.standardError.write(Data("DIAG_EM before offset=\(sc.scrollOffset) max=\(sc.maxScrollOffset) scrolled=\(String(describing: editor.canvas.scrolledRect)) emoji=\(emojiFrame)\\n".utf8))\n        editor.view.scroll(sc, toOffset: max(0, emojiFrame.minY - 20), animated: false)\n        FileHandle.standardError.write(Data("DIAG_EM afterScroll offset=\(sc.scrollOffset) scrolled=\(String(describing: editor.canvas.scrolledRect)) hidden=\(host.isHidden)\\n".utf8))\n        editor.layoutSubtreeIfNeeded()\n        FileHandle.standardError.write(Data("DIAG_EM afterLayout offset=\(sc.scrollOffset) scrolled=\(String(describing: editor.canvas.scrolledRect)) hidden=\(host.isHidden)\\n".utf8))\n        XCTAssertTrue(try XCTUnwrap(editor.canvas.scrolledRect).intersects(emojiFrame))'
+          )
+          print("PATCHED OK")
+          PYEOF
+          engine="$("$PY" -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          "$PY" -B tools/engine/stage.py "$engine"
+          export TELEGRAM_ENGINE="$engine"
+          rm -rf "$engine/cache"/lean-*
+          (cd "$engine" && cargo build --release --manifest-path native/Cargo.toml)
+          F=""
+          [ "$RUNNER_OS" = Windows ] && F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          swift build --build-tests --package-path packages/RichTextEditorViews --scratch-path .build/d-rt $F
+          for flt in RichTextEditorViewsTests.BlockStackTests RichTextEditorViewsTests.CanvasBlockTests RichTextEditorViewsTests.EmojiTests RichTextEditorViewsTests.CanvasPullQuoteInputTests; do
+            echo "=== FILTER $flt ==="
+            swift test --skip-build --package-path packages/RichTextEditorViews --scratch-path .build/d-rt $F --filter "$flt" || true
+          done
