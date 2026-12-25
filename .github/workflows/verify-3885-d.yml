@@ -1,0 +1,62 @@
+name: Verify WidgetRenderXPC Receiver cleanup (#3885)
+
+'on':
+  push:
+    branches: [ci/verify-3885-d]
+
+permissions: {}
+
+jobs:
+  verify:
+    if: github.repository == 'Radomir-Aksenenko/telegram-macos'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Fetch sparse checkout and pinned submodules
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing push SHA' }
+          git init --quiet .
+          git config core.longpaths true
+          git config core.autocrlf false
+          git remote add origin https://github.com/Radomir-Aksenenko/telegram-macos.git
+          git sparse-checkout set --no-cone '/packages/WidgetRenderXPC/' '/packages/PlatformServices/' '/packages/BoundedInflate/' '/packages/PlatformIsolation/' '/tools/test-linux-parsers'
+          git fetch --no-tags --filter=blob:none --depth=1 origin $env:GITHUB_SHA
+          git checkout --detach FETCH_HEAD
+          $loomPin = git rev-parse HEAD:packages/Loom
+          git init -q packages/Loom
+          git -C packages/Loom config core.longpaths true
+          git -C packages/Loom config core.autocrlf false
+          git -C packages/Loom fetch --quiet --depth=1 --no-tags https://github.com/TelegramMessenger/Loom.git $loomPin
+          git -C packages/Loom checkout -q --detach FETCH_HEAD
+          $sandboxPin = git rev-parse HEAD:third-party/widget-sandbox
+          git init -q third-party/widget-sandbox
+          git -C third-party/widget-sandbox config core.longpaths true
+          git -C third-party/widget-sandbox config core.autocrlf false
+          git -C third-party/widget-sandbox fetch --quiet --depth=1 --no-tags https://github.com/TelegramMessenger/widget-sandbox.git $sandboxPin
+          git -C third-party/widget-sandbox checkout -q --detach FETCH_HEAD
+          Write-Host "Testing $env:GITHUB_SHA with Loom $loomPin and widget-sandbox $sandboxPin"
+
+      - name: Set up Swift 6.4.4 on Ubuntu
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+
+      - name: Run WidgetRenderXPC tests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python3 -B tools/test-linux-parsers WidgetRenderCoreTests WidgetRenderProcessTests
+          foreach ($suite in 'WidgetRenderCoreTests', 'WidgetRenderProcessTests') {
+            [xml]$report = Get-Content -Raw (Join-Path $PWD ".build/linux-parsers/$suite.xml")
+            $cases = $report.SelectNodes('//testcase')
+            $failed = @($cases | Where-Object { $_.SelectSingleNode('failure|error') })
+            $skipped = @($cases | Where-Object { $_.SelectSingleNode('skipped') })
+            Write-Host "$suite TOTAL=$($cases.Count) FAILED=$($failed.Count) SKIPPED=$($skipped.Count)"
+            if ($failed.Count -ne 0) { throw "$suite had failures" }
+          }
