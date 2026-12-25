@@ -19,6 +19,20 @@ public final class ApiEnvironment {
     
     private static let groupContainerLock = NSLock()
     private static var resolvedGroupContainer: URL?
+    private static var configuredOwnFolder: URL?
+
+    public static var ownFolder: URL? {
+        get {
+            groupContainerLock.lock()
+            defer { groupContainerLock.unlock() }
+            return configuredOwnFolder
+        }
+        set {
+            groupContainerLock.lock()
+            configuredOwnFolder = newValue
+            groupContainerLock.unlock()
+        }
+    }
 
     public static var containerURL: URL? {
         let containerUrl = legacyContainerURL?.appendingPathComponent(prefix)

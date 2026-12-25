@@ -13,4 +13,13 @@ final class AppDataTests: XCTestCase {
         XCTAssertEqual(ApiEnvironment.legacyContainerURL, base.appendingPathComponent(ApiEnvironment.group, isDirectory: true))
         #endif
     }
+    func testOwnFolderStoresAndClearsCustomURL() {
+        let previous = ApiEnvironment.ownFolder
+        defer { ApiEnvironment.ownFolder = previous }
+        let custom = FileManager.default.temporaryDirectory.appendingPathComponent("own-folder-test", isDirectory: true)
+        ApiEnvironment.ownFolder = custom
+        XCTAssertEqual(ApiEnvironment.ownFolder, custom)
+        ApiEnvironment.ownFolder = nil
+        XCTAssertNil(ApiEnvironment.ownFolder)
+    }
 }
