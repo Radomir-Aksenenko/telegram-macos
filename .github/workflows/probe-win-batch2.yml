@@ -1,0 +1,133 @@
+name: Probe Windows Batch 2 (#3286)
+on:
+  push:
+    branches: [ci/probe-win-batch2]
+permissions:
+  contents: read
+concurrency:
+  group: probe-win-batch2-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  probe-small:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - run: git config --global core.longpaths true; git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: steps.swift.outcome == 'failure'
+        run: Start-Sleep -Seconds 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for ($try = 1; $try -le 4; $try++) {
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($try -eq 4) { exit 1 }
+            Start-Sleep -Seconds ($try * 10)
+          }
+      - name: Probe standalone wave 2 (pwsh, SeBackupPrivilege disabled)
+        run: |
+          whoami.exe /priv | Select-String "SeBackup|SeRestore"
+          $pkgs = @(
+            "ChatHeaderPanels",
+            "CallsMediaIsolation",
+            "TelegramXPC",
+            "UniqueGiftRenderer",
+            "SwiftMath",
+            "ColorPalette",
+            "ChatHistoryPosition",
+            "NumberPluralization",
+            "RingBuffer",
+            "HotKey",
+            "HLSPlayback"
+          )
+          foreach ($pkg in $pkgs) {
+            $p = "packages/$pkg"
+            $s = ".build/pw2-$pkg"
+            swift build --build-tests --package-path $p --scratch-path $s -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH *> "b-$pkg.log"
+            $br = $LASTEXITCODE
+            if ($br -ne 0) {
+              Write-Output "PROBE $pkg BUILD=FAIL($br)"
+              Get-Content "b-$pkg.log" | Select-String -Pattern "error:|undefined|cannot find|no member" | Select-Object -Unique -First 15 | ForEach-Object { Write-Output ("  ERR ${pkg}: " + $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length))) }
+              continue
+            }
+            swift test --skip-build --package-path $p --scratch-path $s -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH *> "t-$pkg.log"
+            $tr = $LASTEXITCODE
+            $sum = (Get-Content "t-$pkg.log" | Select-String -Pattern "Executed \d+ tests?, with \d+ failures?|Test run with \d+ tests?" | ForEach-Object { $_.Line.Trim() } | Sort-Object -Unique) -join ";"
+            if ($tr -ne 0) {
+              Write-Output "PROBE $pkg BUILD=OK TEST=FAIL($tr) $sum"
+              Get-Content "t-$pkg.log" | Select-String -Pattern "failed|error:|Fatal|crashed|XCTAssert" | Select-Object -First 20 | ForEach-Object { Write-Output ("  TFAIL ${pkg}: " + $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length))) }
+            } else {
+              Write-Output "PROBE $pkg BUILD=OK TEST=PASS $sum"
+            }
+          }
+
+  probe-compiler:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - run: git config --global core.longpaths true; git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: steps.swift.outcome == 'failure'
+        run: Start-Sleep -Seconds 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for ($try = 1; $try -le 4; $try++) {
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($try -eq 4) { exit 1 }
+            Start-Sleep -Seconds ($try * 10)
+          }
+      - name: Probe LoomCompilerXPC (debug)
+        run: |
+          $p = "packages/LoomCompilerXPC"
+          $s = ".build/pw2-LoomCompilerXPC"
+          swift build --build-tests --package-path $p --scratch-path $s -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH *> b-LCX.log
+          $br = $LASTEXITCODE
+          if ($br -ne 0) {
+            Write-Output "PROBE LoomCompilerXPC BUILD=FAIL($br)"
+            Get-Content b-LCX.log | Select-String -Pattern "error:|undefined|cannot find|no member" | Select-Object -Unique -First 25 | ForEach-Object { Write-Output ("  ERR LCX: " + $_.Line) }
+            exit 0
+          }
+          swift test --skip-build --package-path $p --scratch-path $s -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH *> t-LCX.log
+          $tr = $LASTEXITCODE
+          $sum = (Get-Content t-LCX.log | Select-String -Pattern "Executed \d+ tests?, with \d+ failures?|Test run with \d+ tests?" | ForEach-Object { $_.Line.Trim() } | Sort-Object -Unique) -join ";"
+          Write-Output "PROBE LoomCompilerXPC BUILD=OK TEST=$tr $sum"
+          if ($tr -ne 0) {
+            Get-Content t-LCX.log | Select-String -Pattern "failed|error:|Fatal|crashed|XCTAssert|timed out" | Select-Object -First 40 | ForEach-Object { Write-Output ("  TFAIL LCX: " + $_.Line) }
+          }
