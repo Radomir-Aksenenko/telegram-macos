@@ -1,9 +1,13 @@
 import XCTest
-import QuartzCore
 import LoomCore
 import LoomUI
 import InputDataUI
+#if canImport(QuartzCore)
+import QuartzCore
+#endif
+#if canImport(AppKit)
 import AppKit
+#endif
 @testable import SceneEffects
 
 final class CustomReactionEffectTests: XCTestCase {
@@ -22,7 +26,7 @@ final class CustomReactionEffectTests: XCTestCase {
         let sprites = try XCTUnwrap(host.layer.sublayers)
         XCTAssertEqual(sprites.count, 2)
         XCTAssertTrue(sprites.allSatisfy { $0.sublayers?.count == 1 })
-        XCTAssertTrue(inline.layer.sublayers?.isEmpty ?? true)
+        XCTAssertTrue(inline.mountLayer.sublayers?.isEmpty ?? true)
     }
 
     func testSpritesFollowEveryOpacityChange() throws {
@@ -31,12 +35,21 @@ final class CustomReactionEffectTests: XCTestCase {
             host.move(0, position: CGPoint(x: 3, y: 4), rotation: 0, scale: 0.5, opacity: opacity)
             XCTAssertEqual(sprite.opacity, opacity)
             XCTAssertEqual(sprite.position, CGPoint(x: 3, y: 4))
+            #if canImport(QuartzCore)
             XCTAssertEqual(sprite.affineTransform(), CGAffineTransform(scaleX: 0.5, y: 0.5))
+            #else
+            XCTAssertEqual(sprite.affineTransform, LoomTransform(scaleX: 0.5, y: 0.5))
+            #endif
         }
         host.move(0, position: .zero, rotation: .pi / 2, scale: 0.5, opacity: 1)
+        #if canImport(QuartzCore)
         XCTAssertEqual(sprite.affineTransform().b, 1, accuracy: 0.0001)
+        #else
+        XCTAssertEqual(sprite.affineTransform.b, 1, accuracy: 0.0001)
+        #endif
     }
 
+    #if os(macOS)
     func testBurstKeyframesMatchTheFormerCoreAnimationPattern() throws {
         for mirrored in [false, true] {
             let frame = NSRect(x: 0, y: 0, width: 160, height: 160)
@@ -182,4 +195,5 @@ final class CustomReactionEffectTests: XCTestCase {
         }
         wait(for: [zoomed], timeout: 3)
     }
+    #endif
 }

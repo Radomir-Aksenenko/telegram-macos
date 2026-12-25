@@ -11,6 +11,7 @@ let simulations: [Target] = [
 ]
 let models: [Target.Dependency] = ["RadialDust", "SceneSimulation", "SceneEffectsCore"]
 let excluded = ["DustLayer/RadialDust", "InteractiveDiamond", "Loom", "SceneEffectsCore"]
+let nativeTests = ["DustEffectsTests.swift", "SceneEffectsShaderLibraryTests.swift", "ThemeDissolveCoverTests.swift", "ThemeDissolveTests.swift"]
 
 #if os(macOS)
 let portableOnly = Context.environment["LOOM_PORTABLE"] == "1"
@@ -63,19 +64,22 @@ let package = Package(
             + ["InputDataUI", "MetalEngine", "PlatformServices", "SharedCore", "TelegramTheme"].map { .product(name: $0, package: $0) }),
         .testTarget(
             name: "SceneEffectsTests",
-            dependencies: ["SceneEffects", "InteractiveDiamond",
+            dependencies: ["SceneEffects"] + (portableOnly ? [] : [
+                "InteractiveDiamond",
                 .product(name: "LoomAppKit", package: "LoomAppKit"), .product(name: "PlatformMac", package: "PlatformMac"),
+            ]) + [
                 .product(name: "SharedCore", package: "SharedCore"),
                 .product(name: "InputDataUI", package: "InputDataUI"), .product(name: "LoomCore", package: "Loom"), .product(name: "LoomUI", package: "Loom"),
             ],
-            path: "Tests/SceneEffectsTests"),
+            path: "Tests/SceneEffectsTests",
+            exclude: portableOnly ? nativeTests : []),
     ]
 )
 
 if portableOnly && hasEngine {
     package.products.removeAll { $0.name == "InteractiveDiamond" }
     package.dependencies.removeAll { ["PlatformMac", "MetalEngine", "LoomAppKit"].contains($0.name ?? "") }
-    package.targets.removeAll { ["InteractiveDiamond", "SceneEffectsTests"].contains($0.name) }
+    package.targets.removeAll { $0.name == "InteractiveDiamond" }
     package.targets.first { $0.name == "SceneEffects" }?.dependencies.append(.product(name: "LoomSignalBridge", package: "SharedCore"))
 } else if portableOnly {
     package.products = []

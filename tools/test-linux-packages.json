@@ -45,6 +45,7 @@
     "PeerModerationUI",
     "PollResultsUI",
     "PremiumUI",
+    "SceneEffects",
     "SharedCore",
     "TelegramCallsCore",
     "TelegramContext",
