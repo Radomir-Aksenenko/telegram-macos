@@ -43,3 +43,21 @@ test "a requested direct messages right has a channel switch that turns it off" 
     handle("change", args: ["info"])
     expect(!contains(order(), "manageDirect"))
 }
+
+test "permission titles and member errors come from shared admin helpers" {
+    set(adminId: "17", info: ["ready": true, "admin": ["id": "17"], "kind": "broadcast", "creator": true], bots: [["id": "17"]])
+    handle("change", args: ["info"])
+    expect(title("changeInfo") == "Change Channel Info")
+    expect(title("inviteUsers") == "Add Subscribers")
+    expect(title("welcome") == "Send Welcome Messages")
+    expect(title("messages") == "Manage Messages")
+    expect(title("stories") == "Manage Stories")
+    set(info: ["ready": true, "admin": ["id": "17"], "kind": "group", "creator": true])
+    handle("change", args: ["info"])
+    expect(title("changeInfo") == "Change Group Info")
+    expect(title("inviteUsers") == "Invite Users via Link")
+    expect(memberError("bot") == "Bots can only be added to channels as admins.")
+    expect(memberError("kicked") == "Sorry, you can't add this user because they are on the list of Removed Users and you can't unban them.")
+    expect(memberError("generic") == "An error occurred, please try again later.")
+    expect(memberError("restricted") == "Sorry, you can't add this user to channels.")
+}
