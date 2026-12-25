@@ -1,26 +1,9 @@
 import Foundation
 import PlatformServices
 
-public struct LinuxRect: Equatable {
-    public let x: Double
-    public let y: Double
-    public let width: Double
-    public let height: Double
-
-    public init(x: Double, y: Double, width: Double, height: Double) {
-        self.x = x.isFinite ? x : 0
-        self.y = y.isFinite ? y : 0
-        self.width = width.isFinite ? max(0, width) : 0
-        self.height = height.isFinite ? max(0, height) : 0
-    }
-
-    public var isEmpty: Bool {
-        width <= 0 || height <= 0
-    }
-
-    var windowBounds: PlatformWindowBounds {
-        PlatformWindowBounds(left: x, top: y, right: x + width, bottom: y + height)
-    }
+public typealias LinuxRect = DesktopShareRect
+extension DesktopShareRect {
+    var windowBounds: PlatformWindowBounds { PlatformWindowBounds(left: x, top: y, right: x + width, bottom: y + height) }
 }
 
 public struct LinuxMonitor: Equatable {
@@ -65,7 +48,7 @@ extension LinuxMonitor: PlatformMonitor {
     package var windowBounds: PlatformWindowBounds { geometry.windowBounds }
 }
 
-public struct LinuxDisplayLayout: Equatable {
+public struct LinuxDisplayLayout: DesktopDisplayLayout {
     public let screens: [PlatformScreen]
     private let monitors: [LinuxMonitor]
 
@@ -79,46 +62,13 @@ public struct LinuxDisplayLayout: Equatable {
         }
     }
 
-    public func screen(for window: LinuxRect) -> PlatformScreen? {
-        index(for: window).map { screens[$0] }
-    }
-
-    public func frame(of window: LinuxRect) -> CGRect? {
-        index(for: window).map { _ in Self.frame(window, primary: monitors[0]) }
-    }
-
-    private func index(for window: LinuxRect) -> Int? {
-        PlatformWindowBounds.screenIndex(for: window.windowBounds, in: monitors.map(\.windowBounds))
-    }
+    public func screenIndex(for window: LinuxRect) -> Int? { PlatformWindowBounds.screenIndex(for: window.windowBounds, in: monitors.map(\.windowBounds)) }
+    public func frame(of window: LinuxRect) -> CGRect? { screenIndex(for: window).map { _ in Self.frame(window, primary: monitors[0]) } }
 
     private static func frame(_ rect: LinuxRect, primary: LinuxMonitor) -> CGRect {
         NSMakeRect(rect.x - primary.geometry.x, primary.geometry.y + primary.geometry.height - rect.y - rect.height, rect.width, rect.height)
     }
 }
 
-public protocol LinuxDisplaySource: AnyObject {
-    func currentMonitors() -> [LinuxMonitor]
-    func observeDisplayChanges(_ handler: @escaping () -> Void) -> PlatformObservation
-}
-
+public protocol LinuxDisplaySource: DesktopDisplaySource where Monitor == LinuxMonitor {}
 public typealias LinuxScreens = PlatformScreensStore<LinuxDisplayLayout>
-
-public extension PlatformScreensStore where Layout == LinuxDisplayLayout {
-    convenience init(source: LinuxDisplaySource, windows: LinuxWindowSource? = nil) {
-        self.init(
-            initial: LinuxDisplayLayout([]),
-            readLayout: { LinuxDisplayLayout(source.currentMonitors()) },
-            readScreens: { $0.screens },
-            readWindow: { number, layout in windows?.info(number: number, in: layout) },
-            observeChanges: source.observeDisplayChanges
-        )
-    }
-
-    func screen(for window: LinuxRect) -> PlatformScreen? {
-        currentLayout().screen(for: window)
-    }
-
-    func frame(of window: LinuxRect) -> CGRect? {
-        currentLayout().frame(of: window)
-    }
-}

@@ -1,5 +1,37 @@
 import Foundation
 
+public protocol DesktopDisplayLayout: Equatable {
+    associatedtype Monitor
+    associatedtype WindowRect
+    var screens: [PlatformScreen] { get }
+    init(_ monitors: [Monitor])
+    func screenIndex(for window: WindowRect) -> Int?
+    func frame(of window: WindowRect) -> CGRect?
+}
+
+public extension DesktopDisplayLayout {
+    func screen(for window: WindowRect) -> PlatformScreen? { screenIndex(for: window).map { screens[$0] } }
+}
+
+public protocol DesktopDisplaySource: AnyObject {
+    associatedtype Monitor
+    func currentMonitors() -> [Monitor]
+    func observeDisplayChanges(_ handler: @escaping () -> Void) -> PlatformObservation
+}
+
+public extension PlatformScreensStore where Layout: DesktopDisplayLayout {
+    convenience init<Source: DesktopDisplaySource>(source: Source) where Source.Monitor == Layout.Monitor {
+        self.init(initial: Layout([]), readLayout: { Layout(source.currentMonitors()) }, readScreens: { $0.screens }, observeChanges: source.observeDisplayChanges)
+    }
+    convenience init<Source: DesktopDisplaySource, Windows: DesktopWindowSource>(source: Source, windows: Windows?)
+        where Source.Monitor == Layout.Monitor, Windows.Details.Layout == Layout {
+        self.init(initial: Layout([]), readLayout: { Layout(source.currentMonitors()) }, readScreens: { $0.screens },
+                  readWindow: { number, layout in windows?.info(number: number, in: layout) }, observeChanges: source.observeDisplayChanges)
+    }
+    func screen(for window: Layout.WindowRect) -> PlatformScreen? { currentLayout().screen(for: window) }
+    func frame(of window: Layout.WindowRect) -> CGRect? { currentLayout().frame(of: window) }
+}
+
 public final class PlatformScreensStore<Layout: Equatable>: PlatformScreens, PlatformWindowInspecting {
     private let readLayout: () -> Layout
     private let readScreens: (Layout) -> [PlatformScreen]

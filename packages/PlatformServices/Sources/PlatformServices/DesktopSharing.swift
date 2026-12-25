@@ -33,6 +33,8 @@ public struct DesktopShareRect: Equatable {
         self.height = height.isFinite ? max(0, height) : 0
     }
 
+    public var isEmpty: Bool { width <= 0 || height <= 0 }
+
     public init(_ rect: CGRect) {
         self.init(
             x: Double(rect.origin.x),

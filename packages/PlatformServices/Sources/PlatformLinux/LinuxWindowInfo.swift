@@ -25,7 +25,7 @@ public struct LinuxWindowRecord: Equatable {
     }
 }
 
-public struct LinuxWindowDetails: Equatable {
+public struct LinuxWindowDetails: Equatable, DesktopWindowDetails {
     public let window: LinuxWindowRecord
     public let title: String?
     public let frameBounds: LinuxRect
@@ -38,21 +38,13 @@ public struct LinuxWindowDetails: Equatable {
         self.isAbove = isAbove
     }
 
-    func info(in layout: LinuxDisplayLayout) -> PlatformWindowInfo? {
+    public var windowHandle: UInt { window.handle }
+
+    public func info(in layout: LinuxDisplayLayout) -> PlatformWindowInfo? {
         PlatformWindowInfo.make(processIdentifier: window.processIdentifier, isTopLevel: window.isTopLevel, isVisible: window.isVisible,
                                 isObscured: window.isHidden, isMinimized: window.isMinimized, isFloating: isAbove || window.isUtility,
                                 boundsEmpty: frameBounds.isEmpty, ownerName: window.applicationName, title: title, frame: layout.frame(of: frameBounds))
     }
 }
 
-public protocol LinuxWindowSource: AnyObject {
-    func window(_ handle: UInt) -> LinuxWindowDetails?
-}
-
-extension LinuxWindowSource {
-    func info(number: Int, in layout: LinuxDisplayLayout) -> PlatformWindowInfo? {
-        guard let details = number > 0 ? window(UInt(number)) : nil,
-              PlatformWindowInfo.matches(handle: details.window.handle, number: number) else { return nil }
-        return details.info(in: layout)
-    }
-}
+public protocol LinuxWindowSource: DesktopWindowSource where Details == LinuxWindowDetails {}

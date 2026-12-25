@@ -79,8 +79,25 @@ public protocol PlatformWindowInspecting: AnyObject {
     func inspectWindow(number: Int) -> PlatformWindowInfo?
 }
 
-public extension PlatformScreens {
-    func windowInfo(number: Int) -> PlatformWindowInfo? {
-        (self as? PlatformWindowInspecting)?.inspectWindow(number: number)
+public protocol DesktopWindowDetails {
+    associatedtype Layout: DesktopDisplayLayout
+    var windowHandle: UInt { get }
+    func info(in layout: Layout) -> PlatformWindowInfo?
+}
+
+public protocol DesktopWindowSource: AnyObject {
+    associatedtype Details: DesktopWindowDetails
+    func window(_ handle: UInt) -> Details?
+}
+
+public extension DesktopWindowSource {
+    func info(number: Int, in layout: Details.Layout) -> PlatformWindowInfo? {
+        guard let details = number > 0 ? window(UInt(number)) : nil,
+              PlatformWindowInfo.matches(handle: details.windowHandle, number: number) else { return nil }
+        return details.info(in: layout)
     }
+}
+
+public extension PlatformScreens {
+    func windowInfo(number: Int) -> PlatformWindowInfo? { (self as? PlatformWindowInspecting)?.inspectWindow(number: number) }
 }
