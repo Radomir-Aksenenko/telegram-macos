@@ -1,4 +1,4 @@
-name: Probe Windows held file
+name: Probe Windows CreateFileW flags
 
 on:
   push:
@@ -19,89 +19,51 @@ jobs:
         with:
           swift-version: swift-6.4.4-release
           swift-build: 6.4.4-RELEASE
-      - name: Run probe (-O and -Onone)
+      - name: Run probe
         run: |
-          swift --version
           cat <<'EOF' > probe.swift
           import Foundation
           import WinSDK
 
-          func nativePath(_ path: String) -> [WCHAR] {
-              let given = Array(path.utf16) + [0], longestFolder = 248
-              let capacity = Int(GetFullPathNameW(given, 0, nil, nil))
-              guard capacity > longestFolder else { return given }
-              var full = [WCHAR](repeating: 0, count: capacity)
-              let length = Int(GetFullPathNameW(given, DWORD(capacity), &full, nil))
-              guard length > 0, length < capacity else { return given }
-              let share = Array("\\\\".utf16), isShare = full.starts(with: share)
-              if isShare, [0x3f, 0x2e].contains(full[2]), full[3] == 0x5c { return full }
-              return Array((isShare ? "\\\\?\\UNC\\" : "\\\\?\\").utf16) + full.dropFirst(isShare ? share.count : 0)
-          }
-
-          func openRaw(_ path: [WCHAR], _ sharing: Int32, followLinks: Bool = false) -> (handle: HANDLE, info: BY_HANDLE_FILE_INFORMATION?)? {
-              guard let handle = CreateFileW(path, GENERIC_READ, DWORD(sharing), nil, DWORD(OPEN_EXISTING),
-                                             DWORD(FILE_FLAG_BACKUP_SEMANTICS | (followLinks ? 0 : FILE_FLAG_OPEN_REPARSE_POINT)), nil), handle != INVALID_HANDLE_VALUE else { return nil }
-              var info = BY_HANDLE_FILE_INFORMATION()
-              guard GetFileType(handle) == DWORD(FILE_TYPE_DISK), GetFileInformationByHandle(handle, &info) else { return (handle, nil) }
-              return (handle, info)
-          }
+          print("GENERIC_READ =", String(UInt32(GENERIC_READ), radix: 16))
+          print("FILE_READ_DATA =", String(UInt32(FILE_READ_DATA), radix: 16))
+          print("FILE_SHARE_READ =", FILE_SHARE_READ, "WRITE =", FILE_SHARE_WRITE, "DELETE =", FILE_SHARE_DELETE)
+          print("FILE_FLAG_BACKUP_SEMANTICS =", String(UInt32(FILE_FLAG_BACKUP_SEMANTICS), radix: 16))
+          print("ERROR_SHARING_VIOLATION =", ERROR_SHARING_VIOLATION)
 
           let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
           try! FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
           defer { try? FileManager.default.removeItem(at: root) }
           let file = root.appendingPathComponent("telegram.plist")
           try! Data("hello".utf8).write(to: file)
-          print("file.path =", file.path)
-          let np = nativePath(file.path)
-          print("nativePath len =", np.count, "first4 =", Array(np.prefix(4)))
+          let p = Array(file.path.utf16) + [0]
 
-          let held = CreateFileW(Array(file.path.utf16) + [0], GENERIC_READ, 0, nil, DWORD(OPEN_EXISTING), 0, nil)
-          print("held valid =", held != nil && held != INVALID_HANDLE_VALUE, "err =", GetLastError())
+          let hHeld = CreateFileW(p, GENERIC_READ, 0, nil, DWORD(OPEN_EXISTING), 0, nil)
+          print("hHeld valid =", hHeld != nil && hHeld != INVALID_HANDLE_VALUE, "err =", GetLastError())
 
-          let r1 = openRaw(np, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, followLinks: true)
-          let e1 = GetLastError()
-          print("openRaw r1 nil =", r1 == nil, "GetLastError after openRaw =", e1, "expected =", DWORD(ERROR_SHARING_VIOLATION))
-
-          let h2 = CreateFileW(np, GENERIC_READ, DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE), nil, DWORD(OPEN_EXISTING), DWORD(FILE_FLAG_BACKUP_SEMANTICS), nil)
-          let e2 = GetLastError()
-          print("direct CreateFileW h2 invalid =", h2 == INVALID_HANDLE_VALUE, "GetLastError direct =", e2)
-
+          for (label, flags, access, share) in [
+              ("flags=0 GENERIC_READ share=RWD", DWORD(0), GENERIC_READ, DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)),
+              ("flags=BACKUP GENERIC_READ share=RWD", DWORD(FILE_FLAG_BACKUP_SEMANTICS), GENERIC_READ, DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)),
+              ("flags=BACKUP FILE_READ_DATA share=RWD", DWORD(FILE_FLAG_BACKUP_SEMANTICS), DWORD(FILE_READ_DATA), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)),
+              ("flags=0 0x80000000 share=RWD", DWORD(0), DWORD(0x8000_0000), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)),
+              ("flags=0 GENERIC_READ share=0", DWORD(0), GENERIC_READ, DWORD(0)),
+          ] {
+              SetLastError(0)
+              let h = CreateFileW(p, access, share, nil, DWORD(OPEN_EXISTING), flags, nil)
+              let err = GetLastError()
+              var buf = [UInt8](repeating: 0, count: 5), n: DWORD = 0
+              let ok = (h != nil && h != INVALID_HANDLE_VALUE) ? ReadFile(h, &buf, 5, &n, nil) : false
+              let rerr = GetLastError()
+              print("\(label): valid=\(h != nil && h != INVALID_HANDLE_VALUE) err=\(err) readOk=\(ok) n=\(n) rerr=\(rerr)")
+              if let h, h != INVALID_HANDLE_VALUE { CloseHandle(h) }
+          }
           do {
               _ = try Data(contentsOf: file)
-              print("Data(contentsOf:) succeeded?!")
+              print("Data ok")
           } catch {
-              print("Data(contentsOf:) error =", error)
+              print("Data err =", error)
           }
-
-          let h3 = CreateFileW(np, GENERIC_READ, DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE), nil, DWORD(OPEN_EXISTING), DWORD(FILE_FLAG_BACKUP_SEMANTICS), nil)
-          let e3 = GetLastError()
-          print("before CloseHandle err =", e3, "h3 =", String(describing: h3))
-          CloseHandle(held)
-
-          let key = "ProbeKey." + UUID().uuidString
-          let std = UserDefaults.standard
-          std.set("kept", forKey: key)
-          print("sync1 =", std.synchronize())
-          print("after set+sync1:", std.string(forKey: key) ?? "nil")
-          let domain = Bundle.main.bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? ProcessInfo.processInfo.processName
-          let udDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("AppData/Local")
-          let udFile = udDir.appendingPathComponent(domain + ".plist")
-          print("domain =", domain, "udFile =", udFile.path, "exists =", FileManager.default.fileExists(atPath: udFile.path))
-          if FileManager.default.fileExists(atPath: udFile.path) {
-              let udHeld = CreateFileW(Array(udFile.path.utf16) + [0], GENERIC_READ, 0, nil, DWORD(OPEN_EXISTING), 0, nil)
-              print("udHeld valid =", udHeld != nil && udHeld != INVALID_HANDLE_VALUE, "err =", GetLastError())
-              let syncRes = std.synchronize()
-              print("sync2 while held =", syncRes, "value after sync2 =", std.string(forKey: key) ?? "nil")
-              CloseHandle(udHeld)
-              let sync3 = std.synchronize()
-              print("sync3 after release =", sync3, "value after sync3 =", std.string(forKey: key) ?? "nil")
-              std.removeObject(forKey: key)
-              _ = std.synchronize()
-          }
+          CloseHandle(hHeld)
           EOF
-          echo "--- DEBUG (-Onone) ---"
-          swiftc -Onone probe.swift -o probe_dbg.exe
-          ./probe_dbg.exe
-          echo "--- RELEASE (-O) ---"
-          swiftc -O probe.swift -o probe_rel.exe
-          ./probe_rel.exe
+          swiftc -O probe.swift -o probe.exe
+          ./probe.exe
