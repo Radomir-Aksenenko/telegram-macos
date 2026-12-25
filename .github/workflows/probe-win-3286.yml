@@ -1,0 +1,83 @@
+name: Probe unclaimed Windows suites
+
+'on':
+  push:
+    branches: [ci/probe-win-3286]
+
+permissions: {}
+
+jobs:
+  probe:
+    if: github.repository == 'Radomir-Aksenenko/telegram-macos'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [skipped-linux, parsers-a, standalone]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Fetch loom checkout
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          git init --quiet .
+          git config core.longpaths true
+          git config core.autocrlf false
+          git remote add origin https://github.com/TelegramMessenger/telegram-macos.git
+          git fetch --quiet --depth=1 --no-tags origin 9bc356843468b6e2731c682002d0403fc5684525
+          git checkout -q --detach FETCH_HEAD
+          $pin = git rev-parse HEAD:packages/Loom
+          git init -q packages/Loom
+          git -C packages/Loom config core.longpaths true
+          git -C packages/Loom config core.autocrlf false
+          git -C packages/Loom fetch --quiet --depth=1 --no-tags https://github.com/TelegramMessenger/Loom.git $pin
+          git -C packages/Loom checkout -q --detach FETCH_HEAD
+          Write-Host "Probing 9bc356843468b6e2731c682002d0403fc5684525 with Loom $pin"
+
+      - name: Install Swift 6.4.4 and run probe group
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $py = (Get-Command python -CommandType Application -ErrorAction Stop | Where-Object { $_.Source -notlike '*WindowsApps*' } | Select-Object -First 1).Source
+          if (!$py) { $py = (Get-ChildItem "$env:LOCALAPPDATA\Programs\Python", "C:\hostedtoolcache\windows\Python" -Filter python.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
+          if (!$py) { throw 'real python.exe not found' }
+          & $py --version
+          $url = 'https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe'
+          $sha = 'EAD2FD8269437D2FBB993F076F05D04824A93B685F0D290D0CEDF4C35A51A525'
+          $installer = Join-Path $env:RUNNER_TEMP 'swift-6.4.4.exe'
+          Invoke-WebRequest -Uri $url -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $sha) { throw 'checksum mismatch' }
+          $p = Start-Process $installer -ArgumentList '-quiet', '-norestart' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Swift install failed $($p.ExitCode)" }
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + $env:Path
+          foreach ($key in 'DEVELOPER_DIR', 'SDKROOT', 'SWIFTSDKROOT', 'SWIFT_TOOLCHAIN') {
+            $value = [Environment]::GetEnvironmentVariable($key, 'User')
+            if (!$value) { $value = [Environment]::GetEnvironmentVariable($key, 'Machine') }
+            if ($value) { [Environment]::SetEnvironmentVariable($key, $value, 'Process') }
+          }
+          swift --version
+          whoami /priv | Select-String -Pattern 'SeBackupPrivilege|SeRestorePrivilege'
+          if ('${{ matrix.group }}' -eq 'skipped-linux') {
+            $tp = 'tools/test-linux-parsers'
+            $txt = [IO.File]::ReadAllText($tp)
+            $txt = $txt.Replace('"LoomAppsTests", "submodules": ["packages/Loom"], "platform": "linux"', '"LoomAppsTests", "submodules": ["packages/Loom"]')
+            $txt = $txt.Replace('"LoomWidgetsTests", "submodules": ["packages/Loom"], "platform": "linux"', '"LoomWidgetsTests", "submodules": ["packages/Loom"]')
+            $txt = $txt.Replace('"AIAssistantUITests", "submodules": ["packages/Loom"], "platform": "linux"', '"AIAssistantUITests", "submodules": ["packages/Loom"]')
+            [IO.File]::WriteAllText($tp, $txt)
+            $suites = @('LoomAppsTests', 'LoomWidgetsTests', 'AIAssistantUITests')
+          } elseif ('${{ matrix.group }}' -eq 'parsers-a') {
+            $suites = @('DocumentXPCTests', 'MediaCrashJournalTests', 'MediaDecodeXPCTests', 'ImageDecodeValidationTests', 'ImageDecodeTIFFTests', 'ImageDecodeCacheTests', 'ImageDecodeXPCTests', 'IsolatedProcessTests')
+          } else {
+            $suites = @('ApiCredentialsTests', 'BroadcastPlaybackTests', 'HLSPlaybackTests', 'SwiftMathTests', 'TelegramIconsThemeTests', 'UniqueGiftRendererTests', 'ImageDecodeIsolatedTests', 'HotKeyTests', 'ColorPaletteTests', 'CurrencyFormatTests', 'FoundationUtilsTests', 'NumberPluralizationTests', 'RingBufferTests', 'ChatHistoryPositionTests', 'ChatHistoryChangesTests')
+          }
+          $failed = 0
+          foreach ($s in $suites) {
+            Write-Host "===== SUITE: $s ====="
+            & $py -B tools/test-linux-parsers $s
+            $ec = $LASTEXITCODE
+            Write-Host "===== RESULT: $s EXIT=$ec ====="
+            if ($ec -ne 0) { $failed++ }
+          }
+          Write-Host "GROUP_FAILED=$failed"
