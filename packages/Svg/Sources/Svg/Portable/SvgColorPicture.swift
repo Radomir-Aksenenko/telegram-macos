@@ -103,45 +103,222 @@ private struct SvgPainter {
         paint(0, spot)
     }
 
+    private enum Frame {
+        case paint(PaintFrame)
+        case mask(MaskFrame)
+    }
+
+    private enum PaintStage {
+        case clip
+        case afterClip
+        case mask
+        case afterMask
+        case draw
+        case children
+    }
+
+    private struct PaintFrame {
+        var spot: Spot
+        let children: [Int]
+        let inks: [(paint: SvgPaint, opacity: Float, isStroke: Bool)]
+        var stage: PaintStage = .clip
+        var next = 0
+        var isLayer = false
+        var savedOpacity: Float = 1
+        var savedMask: SvgSheet?
+    }
+
+    private struct MaskFrame {
+        var spot: Spot
+        let userMask: SvgSheet?
+        let isClip: Bool
+        var children: [Int] = []
+        var next = 0
+        var awaitingClip = false
+    }
+
     private func paint(_ index: Int, _ parent: Spot) {
-        guard var spot = enter(index, parent) else { return }
-        defer { spot.sheets.forEach(canvas.release) }
-        let look = spot.look, children = children(spot)
-        var inks: [(paint: SvgPaint, opacity: Float, isStroke: Bool)] = []
-        if children.isEmpty, look.isVisible, tree.elements[index].isShape {
-            if spot.isClip || !look.fill.isNone { inks.append(spot.isClip ? (Self.white, 1, false) : (look.fill, look.fillOpacity, false)) }
-            if !spot.isClip, let stroke = look.stroke, !stroke.isNone, look.width > 0 { inks.append((stroke, look.strokeOpacity, true)) }
+        var frames: [Frame] = []
+        var maskResult: SvgSheet?
+
+        func pushPaint(_ child: Int, _ parentSpot: Spot) {
+            guard var spot = enter(child, parentSpot) else { return }
+            let look = spot.look, list = children(spot)
+            var inks: [(paint: SvgPaint, opacity: Float, isStroke: Bool)] = []
+            if list.isEmpty, look.isVisible, tree.elements[child].isShape {
+                if spot.isClip || !look.fill.isNone { inks.append(spot.isClip ? (Self.white, 1, false) : (look.fill, look.fillOpacity, false)) }
+                if !spot.isClip, let stroke = look.stroke, !stroke.isNone, look.width > 0 { inks.append((stroke, look.strokeOpacity, true)) }
+            }
+            let count = max(list.count, inks.count)
+            if !spot.isClip { spot.opacity *= look.own.opacity }
+            guard count > 0, spot.opacity > 0 else {
+                spot.sheets.forEach(canvas.release)
+                return
+            }
+            if !spot.window.isEmpty {
+                canvas.begin()
+                canvas.paint([spot.window], isEvenOdd: false, .solid(SIMD4(repeating: 1)))
+                guard cover(&spot, canvas.endAsMask(isAlpha: true, inside: spot.mask)) else {
+                    spot.sheets.forEach(canvas.release)
+                    return
+                }
+            }
+            frames.append(.paint(PaintFrame(spot: spot, children: list, inks: inks)))
         }
-        let count = max(children.count, inks.count)
-        if !spot.isClip { spot.opacity *= look.own.opacity }
-        guard count > 0, spot.opacity > 0 else { return }
-        if !spot.window.isEmpty {
-            canvas.begin()
-            canvas.paint([spot.window], isEvenOdd: false, .solid(SIMD4(repeating: 1)))
-            guard cover(&spot, canvas.endAsMask(isAlpha: true, inside: spot.mask)) else { return }
-        }
-        if let clip = tree.element(look.own.clip, named: "clipPath"), !cover(&spot, mask(clip, spot, isClip: true)) { return }
-        if !spot.isClip, let mask = tree.element(look.own.mask, named: "mask") {
-            guard cover(&spot, self.mask(mask, spot, isClip: false)) else { return }
-            spot.isMasked = true
-        }
-        let isLayer = count > 1 && (spot.opacity < 1 || spot.isMasked)
-        var inner = spot
-        if isLayer {
-            canvas.begin()
-            (inner.opacity, inner.mask, inner.isMasked) = (1, nil, false)
-        }
-        for child in children { paint(child, inner) }
-        if !inks.isEmpty {
-            let paths = paths(inner), lines = lines(paths, tolerance: Self.tolerance / inner.matrix.scale)
-            for ink in inks {
-                guard let shade = shade(ink.paint, opacity: ink.opacity * inner.opacity, inner, paths) else { continue }
-                var polygons = ink.isStroke ? strokes(lines, look, tolerance: Self.tolerance / inner.matrix.scale) : lines.map(\.points)
-                for index in polygons.indices { for corner in polygons[index].indices { polygons[index][corner] = inner.matrix.moved(polygons[index][corner]) } }
-                canvas.paint(polygons, isEvenOdd: !ink.isStroke && (inner.isClip ? look.clipsEvenOdd : look.isEvenOdd), shade, inside: inner.mask)
+
+        func pushMask(_ initialTarget: Int, _ initialUser: Spot, isClip: Bool) -> Bool {
+            var target = initialTarget, user = initialUser, added = 0
+            while true {
+                guard !user.path.contains(target) else {
+                    while added > 0 {
+                        added -= 1
+                        if case let .mask(failed) = frames.popLast() { failed.spot.sheets.forEach(canvas.release) }
+                    }
+                    return false
+                }
+                var spot = Spot(look: inherited(target), matrix: user.matrix, view: user.view, isClip: isClip, path: user.path)
+                guard let entered = enter(target, spot) else {
+                    while added > 0 {
+                        added -= 1
+                        if case let .mask(failed) = frames.popLast() { failed.spot.sheets.forEach(canvas.release) }
+                    }
+                    return false
+                }
+                spot = entered
+                if tree.elements[target][isClip ? "clipPathUnits" : "maskContentUnits"]?.isWord("objectboundingbox") == true {
+                    var local = user
+                    local.matrix = .identity
+                    guard let bounds = bounds(local) else {
+                        spot.sheets.forEach(canvas.release)
+                        while added > 0 {
+                            added -= 1
+                            if case let .mask(failed) = frames.popLast() { failed.spot.sheets.forEach(canvas.release) }
+                        }
+                        return false
+                    }
+                    spot.matrix.prepend(bounds.matrix)
+                }
+                if isClip, let clip = tree.element(spot.look.own.clip, named: "clipPath") {
+                    frames.append(.mask(MaskFrame(spot: spot, userMask: user.mask, isClip: isClip, awaitingClip: true)))
+                    added += 1
+                    user = spot
+                    target = clip
+                    continue
+                }
+                canvas.begin()
+                frames.append(.mask(MaskFrame(spot: spot, userMask: user.mask, isClip: isClip, children: children(spot))))
+                return true
             }
         }
-        if isLayer { canvas.end(opacity: spot.opacity, inside: spot.mask) }
+
+        pushPaint(index, parent)
+        while !frames.isEmpty {
+            let last = frames.count - 1
+            switch frames[last] {
+            case var .paint(frame):
+                switch frame.stage {
+                case .clip:
+                    if let clip = tree.element(frame.spot.look.own.clip, named: "clipPath") {
+                        frame.stage = .afterClip
+                        frames[last] = .paint(frame)
+                        if !pushMask(clip, frame.spot, isClip: true) {
+                            frame.spot.sheets.forEach(canvas.release)
+                            frames.removeLast()
+                        }
+                    } else {
+                        frame.stage = .mask
+                        frames[last] = .paint(frame)
+                    }
+                case .afterClip:
+                    guard cover(&frame.spot, maskResult) else {
+                        maskResult = nil
+                        frame.spot.sheets.forEach(canvas.release)
+                        frames.removeLast()
+                        continue
+                    }
+                    maskResult = nil
+                    frame.stage = .mask
+                    frames[last] = .paint(frame)
+                case .mask:
+                    if !frame.spot.isClip, let mask = tree.element(frame.spot.look.own.mask, named: "mask") {
+                        frame.stage = .afterMask
+                        frames[last] = .paint(frame)
+                        if !pushMask(mask, frame.spot, isClip: false) {
+                            frame.spot.sheets.forEach(canvas.release)
+                            frames.removeLast()
+                        }
+                    } else {
+                        frame.stage = .draw
+                        frames[last] = .paint(frame)
+                    }
+                case .afterMask:
+                    guard cover(&frame.spot, maskResult) else {
+                        maskResult = nil
+                        frame.spot.sheets.forEach(canvas.release)
+                        frames.removeLast()
+                        continue
+                    }
+                    maskResult = nil
+                    frame.spot.isMasked = true
+                    frame.stage = .draw
+                    frames[last] = .paint(frame)
+                case .draw:
+                    let count = max(frame.children.count, frame.inks.count)
+                    frame.isLayer = count > 1 && (frame.spot.opacity < 1 || frame.spot.isMasked)
+                    frame.savedOpacity = frame.spot.opacity
+                    frame.savedMask = frame.spot.mask
+                    if frame.isLayer {
+                        canvas.begin()
+                        (frame.spot.opacity, frame.spot.mask, frame.spot.isMasked) = (1, nil, false)
+                    }
+                    frame.stage = .children
+                    frames[last] = .paint(frame)
+                case .children:
+                    if frame.next < frame.children.count {
+                        let child = frame.children[frame.next]
+                        frame.next += 1
+                        frames[last] = .paint(frame)
+                        pushPaint(child, frame.spot)
+                    } else {
+                        if !frame.inks.isEmpty {
+                            let paths = paths(frame.spot), lines = lines(paths, tolerance: Self.tolerance / frame.spot.matrix.scale)
+                            for ink in frame.inks {
+                                guard let shade = shade(ink.paint, opacity: ink.opacity * frame.spot.opacity, frame.spot, paths) else { continue }
+                                var polygons = ink.isStroke ? strokes(lines, frame.spot.look, tolerance: Self.tolerance / frame.spot.matrix.scale) : lines.map(\.points)
+                                for i in polygons.indices { for corner in polygons[i].indices { polygons[i][corner] = frame.spot.matrix.moved(polygons[i][corner]) } }
+                                canvas.paint(polygons, isEvenOdd: !ink.isStroke && (frame.spot.isClip ? frame.spot.look.clipsEvenOdd : frame.spot.look.isEvenOdd), shade, inside: frame.spot.mask)
+                            }
+                        }
+                        if frame.isLayer { canvas.end(opacity: frame.savedOpacity, inside: frame.savedMask) }
+                        frame.spot.sheets.forEach(canvas.release)
+                        frames.removeLast()
+                    }
+                }
+            case var .mask(frame):
+                if frame.awaitingClip {
+                    frame.awaitingClip = false
+                    guard cover(&frame.spot, maskResult) else {
+                        maskResult = nil
+                        frame.spot.sheets.forEach(canvas.release)
+                        frames.removeLast()
+                        continue
+                    }
+                    maskResult = nil
+                    frame.children = children(frame.spot)
+                    canvas.begin()
+                    frames[last] = .mask(frame)
+                } else if frame.next < frame.children.count {
+                    let child = frame.children[frame.next]
+                    frame.next += 1
+                    frames[last] = .mask(frame)
+                    pushPaint(child, frame.spot)
+                } else {
+                    maskResult = canvas.endAsMask(isAlpha: frame.isClip || frame.spot.look.own.isAlphaMask, inside: frame.userMask)
+                    frame.spot.sheets.forEach(canvas.release)
+                    frames.removeLast()
+                }
+            }
+        }
     }
 
     private func enter(_ index: Int, _ parent: Spot) -> Spot? {
@@ -197,24 +374,6 @@ private struct SvgPainter {
         return true
     }
 
-    private func mask(_ target: Int, _ user: Spot, isClip: Bool) -> SvgSheet? {
-        guard !user.path.contains(target) else { return nil }
-        var spot = Spot(look: inherited(target), matrix: user.matrix, view: user.view, isClip: isClip, path: user.path)
-        guard let entered = enter(target, spot) else { return nil }
-        spot = entered
-        defer { spot.sheets.forEach(canvas.release) }
-        if tree.elements[target][isClip ? "clipPathUnits" : "maskContentUnits"]?.isWord("objectboundingbox") == true {
-            var local = user
-            local.matrix = .identity
-            guard let bounds = bounds(local) else { return nil }
-            spot.matrix.prepend(bounds.matrix)
-        }
-        if isClip, let clip = tree.element(spot.look.own.clip, named: "clipPath"), !cover(&spot, mask(clip, spot, isClip: true)) { return nil }
-        canvas.begin()
-        for child in children(spot) { paint(child, spot) }
-        return canvas.endAsMask(isAlpha: isClip || spot.look.own.isAlphaMask, inside: user.mask)
-    }
-
     private func inherited(_ index: Int) -> SvgLook {
         var path: [Int] = [], look = SvgLook()
         while let parent = tree.elements[path.last ?? index].parent { path.append(parent) }
@@ -222,15 +381,29 @@ private struct SvgPainter {
         return look
     }
 
-    private func bounds(_ spot: Spot) -> SvgBounds? {
-        if tree.elements[spot.path[spot.path.count - 1]].isShape {
-            let paths = paths(spot)
-            return paths.isEmpty || !canvas.allows(paths.reduce(0) { $0 + $1.points.count }) ? nil : SvgBounds(paths: paths.map { $0.mapped { let point = spot.matrix.moved(SvgPoint(Double($0), Double($1))); return (Float(point.x), Float(point.y)) } })
+    private func bounds(_ root: Spot) -> SvgBounds? {
+        var stack: [(spot: Spot, children: [Int], next: Int)] = [], known: SvgBounds?
+        func visit(_ spot: Spot) {
+            if tree.elements[spot.path[spot.path.count - 1]].isShape {
+                let paths = paths(spot)
+                guard !paths.isEmpty, canvas.allows(paths.reduce(0) { $0 + $1.points.count }) else { return }
+                let box = SvgBounds(paths: paths.map { $0.mapped { let point = spot.matrix.moved(SvgPoint(Double($0), Double($1))); return (Float(point.x), Float(point.y)) } })
+                known = known?.union(box) ?? box
+            } else {
+                let list = children(spot)
+                if !list.isEmpty { stack.append((spot, list, 0)) }
+            }
         }
-        return children(spot).reduce(nil) { known, child in
-            guard let bounds = enter(child, spot).flatMap(bounds) else { return known }
-            return known?.union(bounds) ?? bounds
+        visit(root)
+        while !stack.isEmpty {
+            let top = stack.count - 1
+            let child = stack[top].children[stack[top].next]
+            stack[top].next += 1
+            let spot = stack[top].spot
+            if stack[top].next == stack[top].children.count { stack.removeLast() }
+            if let next = enter(child, spot) { visit(next) }
         }
+        return known
     }
 
     private func paths(_ spot: Spot) -> [SvgPath] {
