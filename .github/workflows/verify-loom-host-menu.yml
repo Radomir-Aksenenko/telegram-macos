@@ -40,10 +40,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             loom/Devkit/gpui/target
-          key: loom-gpui-${{ runner.os }}-${{ hashFiles('loom/Devkit/gpui/Cargo.lock') }}
+          key: loom-gpui-capture-${{ runner.os }}-${{ hashFiles('loom/Devkit/gpui/Cargo.lock') }}
       - name: Build libloom_gpui
         working-directory: loom/Devkit/gpui
-        run: cargo build --release --locked
+        run: cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C link-arg=-Wl,-soname,libloom_gpui.so
       - name: Run HostMenuTests and HostMenuRowsTests (fixed)
         working-directory: loom
         env:
