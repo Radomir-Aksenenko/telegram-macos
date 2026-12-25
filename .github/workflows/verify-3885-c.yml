@@ -1,0 +1,99 @@
+name: verify-3885-c
+on:
+  push:
+    branches: [ci/verify-3885-c]
+permissions:
+  contents: read
+concurrency:
+  group: verify-3885-c-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Radomir-Aksenenko/telegram-macos
+          ref: cleanup/calls-core-hooks
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Submodule Loom
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+      - name: Run Python linters
+        run: |
+          set +e
+          rc=0
+          for cmd in \
+            "python3 -B tools/lint-deps --ci" \
+            "python3 -B tools/lint-portable --ci" \
+            "python3 -B tools/lint-platform --ci" \
+            "python3 -B tools/lint-platform-gates --ci" \
+            "python3 -B tools/lint-libraries --ci" \
+            "python3 -B tools/lint-swift-size --ci" \
+            "python3 -B tools/lint-native-ui --ci --base HEAD~1"; do
+            echo "=== $cmd ==="
+            $cmd
+            s=$?
+            echo "EXIT=$s ($cmd)"
+            if [ $s -ne 0 ]; then rc=1; fi
+          done
+          exit $rc
+  engine-callscore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Radomir-Aksenenko/telegram-macos
+          ref: cleanup/calls-core-hooks
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Linux libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - name: Stage Engine
+        run: |
+          engine="$RUNNER_TEMP/e"
+          python3 -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: Build and Test TelegramCallsCore with TELEGRAM_ENGINE
+        run: |
+          set +e
+          swift test --package-path packages/TelegramCallsCore --scratch-path .build/e-TelegramCallsCore > /tmp/test.log 2>&1
+          r=$?
+          echo "FACT TelegramCallsCore EXIT=$r"
+          grep -aE "error:|Executed [0-9]+ tests?|Test run with|Test Suite .* (passed|failed)|fatal error|skipped|failed" /tmp/test.log | tail -n 80 | sed "s/^/FACT [TelegramCallsCore] /"
+          if [ $r != 0 ]; then
+            echo "--- tail /tmp/test.log ---"
+            tail -n 100 /tmp/test.log
+          fi
+          exit $r
