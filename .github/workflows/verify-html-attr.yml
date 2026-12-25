@@ -1,0 +1,36 @@
+name: verify-html-attr
+on:
+  push:
+    branches: [ci/verify-html-attr]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    container:
+      image: swift:6.4.4-noble
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Radomir-Aksenenko/telegram-macos
+          ref: c68bdf3d668f86d2677441c2f537994f71267ccc
+          fetch-depth: 2
+      - name: Safe dir and Loom submodule
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git log -n 2 --oneline
+          git submodule update --init --depth 1 -- packages/Loom
+      - name: GREEN - DocumentTextCoreTests with fix
+        run: |
+          swift test --package-path packages/DocumentXPC --filter DocumentTextCoreTests
+      - name: RED - Verify new regression test fails on base commit
+        run: |
+          git show HEAD~1:packages/DocumentXPC/Sources/DocumentTextCore/DocumentHTMLParser.swift > packages/DocumentXPC/Sources/DocumentTextCore/DocumentHTMLParser.swift
+          if swift test --package-path packages/DocumentXPC --filter testOversizedAttributeDoesNotSuppressLaterAttributesOnSameTag; then
+            echo "UNEXPECTED: regression test passed without the fix"
+            exit 1
+          else
+            echo "EXPECTED RED: regression test failed on base commit without the fix"
+          fi
