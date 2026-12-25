@@ -15,9 +15,9 @@ import PlatformServices
 func WebGamePage(context: any AccountContextProtocol, messageId: MessageId, gameUrl: String, browser: BrowserLinkManager) -> WebpageModalPage? {
     guard let webViews = Platform.current.webViews else { return nil }
     let page = WebGameSession(context: context, gameUrl: gameUrl, browser: browser, webViews: webViews)
-    guard let source = BrowserHooks.shared.game?(context, messageId, { [weak page] game, peer in
+    guard let source = BrowserHooks.game(context, messageId: messageId, present: { [weak page] game, peer in
         page?.start(with: game, peer: peer)
-    }, { [weak page] callback in
+    }, recipients: { [weak page] callback in
         page?.chooseRecipients(callback)
     }) else { return nil }
     page.releaseSource = source.close

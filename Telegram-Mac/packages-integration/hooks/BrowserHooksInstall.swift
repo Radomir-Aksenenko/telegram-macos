@@ -11,7 +11,6 @@ import LockdownMode
 import LoomCore
 import LoomUI
 import PlatformMac
-import TelegramCoreBackend
 import SwiftSignalKit
 import TelegramCore
 import TelegramMedia
@@ -293,30 +292,6 @@ func installBrowserUIHooks() {
             }
             return ActionDisposable { importer.cancel() }
         }
-    }
-    hooks.browser = { context, tabs, find, start in
-        (context as? AccountContext)?.loomAppData.browser(tabs: tabs, find: find, start: start)
-    }
-    hooks.webPage = { context, state, dispatch in
-        (context as? AccountContext)?.loomAppData.webPage(state: state, dispatch: dispatch)
-    }
-    hooks.prepareWebApp = { context, tab, attach, theme in
-        guard let context = context as? AccountContext, let id = tab.peer?.id else { return nil }
-        let app: LoomAppDataAccountBackend.WebApp
-        switch tab {
-        case let .mainapp(_, source): app = .main(context.peerId, source)
-        case let .simple(_, url, _, source): app = .simple(url, source)
-        case let .webapp(_, peer, _, url, payload, thread, reply, menu): app = .menu(peer, url, payload, menu, reply, thread)
-        case let .straight(_, _, _, result): app = .resolved(result)
-        default: return nil
-        }
-        return context.loomAppData.prepareWebApp(app, bot: id, attach: attach, theme: theme)
-    }
-    hooks.linkAuthorization = { context, request in
-        (context as? AccountContext)?.loomAppData.linkAuthorization(request)
-    }
-    hooks.game = { context, id, present, recipients in
-        (context as? AccountContext)?.loomAppData.game(messageId: id, present: present, recipients: recipients)
     }
     hooks.requestMediaPermission = { kind in
         switch kind {

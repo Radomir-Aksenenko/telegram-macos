@@ -126,10 +126,10 @@ enum WebpageSurface {
 
     static func make(context: any AccountContextProtocol, url: String, title: String, effectiveSize: NSSize? = nil, requestData: WebpageModalRequestData? = nil, thumbFile: TelegramMediaFile? = nil, botPeer: Peer? = nil, fromMenu: Bool? = nil, hasSettings: Bool = false, browser: BrowserLinkManager? = nil, settings: BotAppSettings? = nil, store: @escaping () -> PlatformWebStore) -> Capabilities? {
         weak var target: WebpageModalSession?
-        guard let webViews = Platform.current.webViews, let services = BrowserHooks.shared.webPage?(context, { update in
+        guard let webViews = Platform.current.webViews, let services = BrowserHooks.webPage(context, state: { update in
             target?.connect(update: update)
             return { target?.disconnect() }
-        }, { name, ticket in target?.dispatch(name, ticket) }) else { return nil }
+        }, dispatch: { name, ticket in target?.dispatch(name, ticket) }) else { return nil }
         let session = WebpageModalSession(services: services, webViews: webViews, store: store, context: context, url: url, title: title, requestData: requestData, thumbFile: thumbFile, botPeer: botPeer, fromMenu: fromMenu, hasSettings: hasSettings, browser: browser, settings: settings)
         target = session
         let images = WebpageModalImages(placeholderData: settings?.placeholderData, fallback: (context as? LoomUIContextProviding)?.loomImages)
@@ -591,10 +591,10 @@ private final class WebpageModalSession: BrowserPage, MiniAppAgentPage {
         }
         let permission: Signal<Bool, NoError>
         switch kind {
-        case .camera: permission = BrowserHooks.shared.requestMediaPermission(.video)
-        case .microphone: permission = BrowserHooks.shared.requestMediaPermission(.audio)
+        case .camera: permission = BrowserHooks.current?.requestMediaPermission(.video) ?? .single(false)
+        case .microphone: permission = BrowserHooks.current?.requestMediaPermission(.audio) ?? .single(false)
         case .cameraAndMicrophone:
-            permission = combineLatest(BrowserHooks.shared.requestMediaPermission(.video), BrowserHooks.shared.requestMediaPermission(.audio)) |> map { $0 && $1 }
+            permission = combineLatest(BrowserHooks.current?.requestMediaPermission(.video) ?? .single(false), BrowserHooks.current?.requestMediaPermission(.audio) ?? .single(false)) |> map { $0 && $1 }
         }
         _ = permission.start(next: { if $0 { runConfirm() } else { reply(.deny) } })
     }

@@ -10,6 +10,7 @@ import Postbox
 import TelegramCore
 import SwiftSignalKit
 import TelegramContext
+import TelegramEngineBackend
 
 public typealias PageWindow = HandlerWindow & DesktopWindow
 
@@ -176,6 +177,7 @@ public struct BrowserHooks {
     }
 
     private static var value: BrowserHooks?
+    static var current: BrowserHooks? { value }
 
     public static var shared: BrowserHooks {
         guard let value = value else {
@@ -186,6 +188,48 @@ public struct BrowserHooks {
 
     public static func install(_ hooks: BrowserHooks) {
         self.value = hooks
+    }
+
+    static func reset() {
+        value = nil
+    }
+
+    private static func backend(_ context: any AccountContextProtocol) -> LoomAppDataAccountBackend? {
+        (context as? any LoomAppDataAccountProviding)?.loomAppData
+    }
+
+    static func browser(_ context: any AccountContextProtocol, tabs: Signal<Value, NoError>, find: Signal<Value, NoError>, start: @escaping () -> Void) -> (String, () -> Void)? {
+        if let hook = value?.browser { return hook(context, tabs, find, start) }
+        return backend(context)?.browser(tabs: tabs, find: find, start: start)
+    }
+
+    static func webPage(_ context: any AccountContextProtocol, state: @escaping (@escaping (Value) -> Void) -> () -> Void, dispatch: @escaping (String, String) -> Void) -> BrowserPageData? {
+        if let hook = value?.webPage { return hook(context, state, dispatch) }
+        return backend(context)?.webPage(state: state, dispatch: dispatch)
+    }
+
+    static func prepareWebApp(_ context: any AccountContextProtocol, tab: BrowserTabData.Data, attach: Bool, theme: [String: Any]) -> (String, () -> Void, Signal<(RequestWebViewResult, AttachMenuBot?, BotAppSettings?), RequestWebViewError>)? {
+        if let hook = value?.prepareWebApp { return hook(context, tab, attach, theme) }
+        guard let backend = backend(context), let id = tab.peer?.id else { return nil }
+        let app: LoomAppDataAccountBackend.WebApp
+        switch tab {
+        case let .mainapp(_, source): app = .main(context.peerId, source)
+        case let .simple(_, url, _, source): app = .simple(url, source)
+        case let .webapp(_, peer, _, url, payload, thread, reply, menu): app = .menu(peer, url, payload, menu, reply, thread)
+        case let .straight(_, _, _, result): app = .resolved(result)
+        default: return nil
+        }
+        return backend.prepareWebApp(app, bot: id, attach: attach, theme: theme)
+    }
+
+    static func linkAuthorization(_ context: any AccountContextProtocol, request: @escaping LoginRequest) -> (key: String, cancel: () -> Void, close: () -> Void)? {
+        if let hook = value?.linkAuthorization { return hook(context, request) }
+        return backend(context)?.linkAuthorization(request)
+    }
+
+    static func game(_ context: any AccountContextProtocol, messageId: MessageId, present: @escaping (TelegramMediaGame, Peer?) -> Void, recipients: @escaping (@escaping ([PeerId]) -> Void) -> Void) -> (key: String, close: () -> Void)? {
+        if let hook = value?.game { return hook(context, messageId, present, recipients) }
+        return backend(context)?.game(messageId: messageId, present: present, recipients: recipients)
     }
 }
 

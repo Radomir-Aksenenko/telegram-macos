@@ -23,7 +23,7 @@ func fetchFavicon(context: any AccountContextProtocol, url: String, size: CGSize
     |> `catch` { _ -> Signal<Data?, NoError> in .single(nil) }
     |> deliverOn(Queue(queue: ImageDecodeClient.synchronousQueue))
     |> mapToSignal { data -> Signal<LoomPixelImage?, NoError> in
-        data.map { BrowserHooks.shared.importFavicon($0, size, System.backingScale, mapped.lowercased().contains(".svg")) } ?? .single(nil)
+        data.map { BrowserHooks.current?.importFavicon($0, size, System.backingScale, mapped.lowercased().contains(".svg")) ?? .single(nil) } ?? .single(nil)
     }
     |> beforeNext { image in
         guard let image else { return }

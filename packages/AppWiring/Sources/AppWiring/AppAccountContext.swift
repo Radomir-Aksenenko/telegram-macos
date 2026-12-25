@@ -13,7 +13,7 @@ import TelegramCore
 import TelegramEngineBackend
 import TelegramUtils
 
-public protocol AppAccountContext: AccountContextProtocol, DiceCacheContextProviding, LoomUIContextProviding, SidebarUIEnvironment, FolderSharingUIEnvironment {
+public protocol AppAccountContext: AccountContextProtocol, DiceCacheContextProviding, LoomUIContextProviding, SidebarUIEnvironment, FolderSharingUIEnvironment, LoomAppDataAccountProviding {
     var loomAppData: LoomAppDataAccountBackend { get }
     var mediaContentSettings: ValuePromise<ContentSettingsConfiguration> { get }
     var meUrlHost: String { get }

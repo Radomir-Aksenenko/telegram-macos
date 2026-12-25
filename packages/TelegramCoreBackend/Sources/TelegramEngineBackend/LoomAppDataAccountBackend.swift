@@ -248,6 +248,10 @@ public struct LoomAppDataAccountHooks {
     func addMembers(_ id: PeerId, _ members: [PeerId]) { _ = context?.peerChannelMemberCategoriesContextsManager.addMembersAllowPartial(peerId: id, memberIds: members).startStandalone() }
 }
 
+public protocol LoomAppDataAccountProviding: AnyObject {
+    var loomAppData: LoomAppDataAccountBackend { get }
+}
+
 public final class LoomAppDataAccountBackend: LoomAppDataBackend {
     public func observePremium(_ update: @escaping (Bool) -> Void) -> () -> Void {
         update(hooks.context?.isPremium ?? false)

@@ -57,6 +57,7 @@ package = Package(
             name: "WebAppUI",
             dependencies: [
                 .product(name: "TelegramScreenBackend", package: "TelegramCoreBackend"),
+                .product(name: "TelegramEngineBackend", package: "TelegramCoreBackend"),
                 "BrowserFind",
                 "MiniAppSecurity",
                 "WebAppState",
