@@ -1,0 +1,77 @@
+name: Verify X11 PlatformServices + LoomCompilerXPC on macOS
+
+on:
+  push:
+    branches: [ci/verify-x11-mac]
+
+permissions:
+  contents: read
+
+jobs:
+  platform-services-mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - name: Select Xcode 26.2 on macOS
+        run: sudo xcode-select --switch /Applications/Xcode_26.2.app || xcode-select -p
+      - name: Set up Swift 6.2.3
+        uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Checkout stage/linux-x11-displays-windows
+        run: |
+          set -euo pipefail
+          git init --quiet .
+          git remote add origin https://github.com/Radomir-Aksenenko/telegram-macos.git
+          git sparse-checkout set --no-cone '/packages/PlatformServices/' '/packages/BoundedInflate/' '/packages/LinuxServices/'
+          git fetch --no-tags --filter=blob:none --depth=1 origin stage/linux-x11-displays-windows
+          git checkout --detach FETCH_HEAD
+          git rev-parse HEAD
+          swift --version
+      - name: Build and test PlatformServices on macOS (portable + dynamic)
+        run: |
+          set -euo pipefail
+          LOOM_PORTABLE=1 swift build --package-path packages/PlatformServices --target PlatformServices
+          LOOM_PORTABLE=1 swift test --package-path packages/PlatformServices --filter PlatformServicesTests
+          swift build --package-path packages/PlatformServices --target PlatformServices
+
+  loom-compiler-mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - name: Select Xcode 26.2 on macOS
+        run: sudo xcode-select --switch /Applications/Xcode_26.2.app || xcode-select -p
+      - name: Set up Swift 6.2.3
+        uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Checkout port/windows-packages-batch and Loom pin
+        run: |
+          set -euo pipefail
+          git init --quiet .
+          git remote add origin https://github.com/Radomir-Aksenenko/telegram-macos.git
+          git sparse-checkout set --no-cone '/packages/LoomCompilerXPC/' '/packages/LoomTelegram/' '/packages/LoomTelegramAPI/' '/packages/PlatformIsolation/' '/packages/PlatformMac/' '/packages/PlatformServices/' '/packages/BoundedInflate/' '/packages/Strings/' '/packages/ApiCredentials/' '/tools/loom-bindings'
+          git fetch --no-tags --filter=blob:none --depth=1 origin port/windows-packages-batch
+          git checkout --detach FETCH_HEAD
+          git rev-parse HEAD
+          PIN=$(git rev-parse HEAD:packages/Loom)
+          echo "LOOM_PIN=$PIN"
+          git init -q packages/Loom
+          git -C packages/Loom fetch --quiet --depth=1 --no-tags https://github.com/TelegramMessenger/Loom.git "$PIN"
+          git -C packages/Loom checkout -q --detach FETCH_HEAD
+          swift --version
+      - name: Build LoomCompilerContract, LoomCompilerXPC, and LoomCompilerXPCTests on macOS
+        run: |
+          set -euo pipefail
+          CATALOG="packages/LoomTelegram/Sources/LoomTelegram/Resources/TelegramLibraries.json"
+          python3 -B tools/loom-bindings --app-data "$CATALOG" packages/LoomTelegramAPI/Sources/LoomTelegramAPI/AppData.swift
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("packages/LoomTelegramAPI/Package.swift")
+          s = p.read_text(encoding="utf-8")
+          p.write_text(s + "\npackage.targets.removeAll { $0.type == .plugin || $0.type == .test }\nfor t in package.targets { t.plugins = nil }\n", encoding="utf-8")
+          PY
+          LOOM_PORTABLE=1 swift build --package-path packages/LoomCompilerXPC --target LoomCompilerContract
+          LOOM_PORTABLE=1 swift build --package-path packages/LoomCompilerXPC --target LoomCompilerXPC
+          LOOM_PORTABLE=1 swift build --package-path packages/LoomCompilerXPC --target LoomCompilerXPCTests
+          LOOM_PORTABLE=1 swift test --package-path packages/LoomCompilerXPC --filter LoomCompilerXPCTests
