@@ -1,0 +1,71 @@
+name: Verify LoomCompilerXPC (#3286)
+on:
+  push:
+    branches: [ci/verify-win-batch2]
+permissions:
+  contents: read
+concurrency:
+  group: verify-win-batch2-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+      - name: Build and Test LoomCompilerXPC (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = "packages/LoomCompilerXPC"
+          $s = ".build/pw2-LoomCompilerXPC"
+          swift build --build-tests --package-path $p --scratch-path $s -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH *> b-LCX.log
+          $br = $LASTEXITCODE
+          Write-Output "LCX BUILD=$br"
+          if ($br -ne 0) { Get-Content b-LCX.log | Select-Object -Last 80; exit $br }
+          Write-Output "=== BUNDLES/RESOURCES ==="
+          Get-ChildItem -Path "$s/out/Products/Debug-windows-x86_64" -Directory | Where-Object { $_.Name -match "bundle|resources" } | ForEach-Object { Write-Output $_.Name }
+          swift test --skip-build --package-path $p --scratch-path $s -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH *> t-LCX.log
+          $tr = $LASTEXITCODE
+          Write-Output "LCX TEST=$tr"
+          Get-Content t-LCX.log | Select-String -Pattern "Executed \d+ tests?, with \d+ failures?|Test run with \d+ tests?" | ForEach-Object { $_.Line.Trim() } | Sort-Object -Unique
+          if ($tr -ne 0) {
+            Get-Content t-LCX.log | Select-String -Pattern "failed|error:|Fatal|crashed|XCTAssert|timed out" | Select-Object -First 40 | ForEach-Object { $_.Line }
+            exit $tr
+          }
+      - name: Build and Test LoomCompilerXPC (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          swift test --package-path packages/LoomCompilerXPC --scratch-path .build/pl-LCX
