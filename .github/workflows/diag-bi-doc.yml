@@ -1,0 +1,151 @@
+name: Diag BI + Verify Doc (#3286)
+on:
+  push:
+    branches: [ci/diag-bi-doc]
+permissions:
+  contents: read
+concurrency:
+  group: diag-bi-doc-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  diag-bi:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Probe NTFS DENY (RD) with WinSDK + Foundation
+        run: |
+          set +e +o pipefail
+          echo "=== WHOAMI ==="
+          /c/Windows/System32/whoami.exe /all
+          echo "=== CREATE DIR & DENY ==="
+          D="$(cygpath -w "$(mktemp -d)")"
+          mkdir -p "$(cygpath -u "$D")/Documents/closed"
+          echo "secret" > "$(cygpath -u "$D")/Documents/closed/2.txt"
+          echo "--- BEFORE ---"
+          MSYS2_ARG_CONV_EXCL='*' /c/Windows/System32/icacls.exe "$D\\Documents\\closed"
+          MSYS2_ARG_CONV_EXCL='*' /c/Windows/System32/icacls.exe "$D\\Documents\\closed" /deny '*S-1-1-0:(RD)' /L
+          echo "icacls_rc=$?"
+          echo "--- AFTER ---"
+          MSYS2_ARG_CONV_EXCL='*' /c/Windows/System32/icacls.exe "$D\\Documents\\closed"
+          echo "--- DOTNET ---"
+          powershell -NoProfile -Command "try { [System.IO.Directory]::GetFileSystemEntries('$D\\Documents\\closed') } catch { Write-Output ('DOTNET_ERR: ' + \$_.Exception.GetType().Name + ': ' + \$_.Exception.Message) }"
+          cat > probe.swift <<'EOF'
+          import Foundation
+          import WinSDK
+          let dir = CommandLine.arguments[1]
+          let file = dir + "\\2.txt"
+          do {
+              let items = try FileManager.default.contentsOfDirectory(atPath: dir)
+              print("FM_CONTENTS_OK:", items)
+          } catch {
+              print("FM_CONTENTS_ERR:", error)
+          }
+          var info = WIN32_FIND_DATAW()
+          let pat = Array((dir + "\\*").utf16) + [0]
+          let s = FindFirstFileW(pat, &info)
+          if s == INVALID_HANDLE_VALUE {
+              print("FIND_ERR:", GetLastError())
+          } else {
+              print("FIND_OK")
+              FindClose(s)
+          }
+          let dpath = Array(dir.utf16) + [0]
+          let h = CreateFileW(dpath, DWORD(FILE_LIST_DIRECTORY), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE), nil, DWORD(OPEN_EXISTING), DWORD(FILE_FLAG_BACKUP_SEMANTICS), nil)
+          if h == INVALID_HANDLE_VALUE {
+              print("CREATE_DIR_ERR:", GetLastError())
+          } else {
+              print("CREATE_DIR_OK")
+              CloseHandle(h)
+          }
+          let h2 = CreateFileW(dpath, DWORD(FILE_LIST_DIRECTORY), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE), nil, DWORD(OPEN_EXISTING), DWORD(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT), nil)
+          if h2 == INVALID_HANDLE_VALUE {
+              print("CREATE_DIR_NR_ERR:", GetLastError())
+          } else {
+              print("CREATE_DIR_NR_OK")
+              CloseHandle(h2)
+          }
+          let fpath = Array(file.utf16) + [0]
+          let hf = CreateFileW(fpath, GENERIC_READ, DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE), nil, DWORD(OPEN_EXISTING), 0, nil)
+          if hf == INVALID_HANDLE_VALUE {
+              print("CREATE_FILE_ERR:", GetLastError())
+          } else {
+              print("CREATE_FILE_OK")
+              CloseHandle(hf)
+          }
+          EOF
+          swiftc probe.swift -o probe.exe
+          echo "swiftc_rc=$?"
+          ./probe.exe "$D\\Documents\\closed"
+          echo "probe_rc=$?"
+          echo "--- ALSO CHECK WITH RD+RA+REA ---"
+          mkdir -p "$(cygpath -u "$D")/Documents/closed_win"
+          echo "secret" > "$(cygpath -u "$D")/Documents/closed_win/2.txt"
+          MSYS2_ARG_CONV_EXCL='*' /c/Windows/System32/icacls.exe "$D\\Documents\\closed_win" /deny '*S-1-1-0:(OI)(CI)(R)' /L
+          ./probe.exe "$D\\Documents\\closed_win"
+          echo "--- CLEANUP ---"
+          MSYS2_ARG_CONV_EXCL='*' /c/Windows/System32/icacls.exe "$D\\Documents\\closed" /remove:d '*S-1-1-0' /L
+          MSYS2_ARG_CONV_EXCL='*' /c/Windows/System32/icacls.exe "$D\\Documents\\closed_win" /remove:d '*S-1-1-0' /L
+          rm -rf "$(cygpath -u "$D")" probe.swift probe.exe
+
+  verify-doc-win:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+      - name: Test DocumentXPC
+        run: |
+          set +e +o pipefail
+          F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          swift build --build-tests --package-path packages/DocumentXPC --scratch-path .build/pw-DocumentXPC $F > b-Doc.log 2>&1; br=$?
+          echo "DOC BUILD=$br"
+          [ $br -ne 0 ] && tail -n 80 b-Doc.log && exit 1
+          timeout 300 swift test --skip-build --package-path packages/DocumentXPC --scratch-path .build/pw-DocumentXPC $F > t-Doc.log 2>&1; tr=$?
+          echo "DOC TEST=$tr"
+          grep -aoE "Executed [0-9]+ tests?, with [0-9]+ failures?|Test run with [0-9]+ tests?.*" t-Doc.log | sort -u
+          [ $tr -ne 0 ] && grep -aE "failed|error:|Fatal|crashed|XCTAssert" t-Doc.log | head -n 40
+          exit $tr
