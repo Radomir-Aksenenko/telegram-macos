@@ -1,0 +1,29 @@
+name: verify-macos-mem630
+on:
+  push:
+    branches:
+      - ci/verify-macos-mem630
+permissions:
+  contents: read
+jobs:
+  macos-gpui-tests:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Clone Loom branch perf/gpui-memory-caches-630
+        run: git clone --depth 1 -b perf/gpui-memory-caches-630 https://github.com/Radomir-Aksenenko/Loom.git loom
+      - name: Check SHA
+        run: git -C loom log -n 1 --oneline
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: loom/Devkit/gpui
+      - name: Clippy on macOS (glass, budget, v2)
+        working-directory: loom/Devkit/gpui
+        run: cargo clippy --lib --tests -- -D warnings
+      - name: Test on macOS (glass, budget, v2)
+        working-directory: loom/Devkit/gpui
+        run: cargo test --lib -- glass budget v2
