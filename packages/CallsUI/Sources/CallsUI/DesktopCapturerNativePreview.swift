@@ -4,7 +4,9 @@ import LottiePlayer
 import PlatformServices
 import SwiftSignalKit
 import TelegramMediaResources
+#if canImport(TgVoipWebrtc)
 import TgVoipWebrtc
+#endif
 
 final class DesktopCaptureCameraLayer: LoomLayerProvider {
     private let preview: PlatformCameraPreview
@@ -38,11 +40,17 @@ final class DesktopCapturerNativePreview: LoomHostProvider, LoomNativePlaybackCo
     var followsAncestorOpacity: Bool { true }
     var playsInBackgroundWindow: Bool { true }
 
+    #if canImport(TgVoipWebrtc)
     init(source: DesktopCaptureSourceMac, manager: DesktopCaptureSourceManagerMac, size: CGSize, visibility: Signal<Bool, NoError>) {
         let scope = DesktopCaptureSourceScopeMac(source: source, data: DesktopCaptureSourceDataMac(size: CGSize(width: size.width * 2.5, height: size.height * 2.5), fps: 24, captureMouse: true))
         nativeHost = manager.create(forScope: scope)
         gate = DesktopCaptureGate(window: visibility, startDelay: 0, start: { [weak manager] in manager?.start(scope) }, stop: { [weak manager] in manager?.stop(scope) })
     }
+    #else
+    init?(size: CGSize, visibility: Signal<Bool, NoError>) {
+        return nil
+    }
+    #endif
 
     func setPlayable(_ playable: Bool) { gate.setPlayable(playable) }
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}

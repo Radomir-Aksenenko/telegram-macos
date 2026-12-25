@@ -5,15 +5,21 @@ import LoomUI; import PlatformServices
 import SwiftSignalKit
 import TelegramCallsCore
 import TelegramUtils
+#if canImport(TgVoipWebrtc)
 import TgVoipWebrtc
+#endif
 
 enum DesktopCaptureSelection {
+    #if canImport(TgVoipWebrtc)
     case desktop(DesktopCaptureSourceMac, DesktopCaptureSourceManagerMac)
+    #endif
     case camera(CameraCaptureDevice)
 
     func deliver(to select: @escaping (VideoSourceMac) -> Void) {
         switch self {
+        #if canImport(TgVoipWebrtc)
         case let .desktop(source, _): select(source)
+        #endif
         case let .camera(source): Platform.current.captureDevices.afterCameraPreviewChanges { select(source) }
         }
     }
@@ -27,11 +33,15 @@ final class DesktopCaptureSession {
 
     private let devices: DevicesContext
     let mode: VideoSourceMacMode
+    #if canImport(TgVoipWebrtc)
     private let windows = DesktopCaptureSourceManagerMac(_w: ())
     private let screens = DesktopCaptureSourceManagerMac(_s: ())
+    private var screenList: [DesktopCaptureSourceMac] = [], windowList: [DesktopCaptureSourceMac] = []
+    #else
+    private var screenList: [VideoSourceMac] = [], windowList: [VideoSourceMac] = []
+    #endif
     var cameras: [CameraCaptureDevice] = []
     private var camerasLoaded = false
-    private var screenList: [DesktopCaptureSourceMac] = [], windowList: [DesktopCaptureSourceMac] = []
     private var access: Access
     private var publish: ((Value) -> Void)?
     private var published: Value?
@@ -45,13 +55,14 @@ final class DesktopCaptureSession {
         self.mode = mode
         let sharing: Bool
         if mode == .screencast {
-            screenList = screens.list()
-            windowList = windows.list()
             sharing = Platform.current.screens.requestCaptureAccess()
         } else {
             sharing = false
         }
         access = Access(sharing: sharing, camera: Self.cameraAuthorized)
+        if mode == .screencast {
+            refreshCaptureLists()
+        }
     }
 
     deinit { disposables.dispose() }
@@ -89,8 +100,7 @@ final class DesktopCaptureSession {
         }))
         if mode == .screencast {
             poll(every: 2) { session in
-                session.screenList = session.screens.list()
-                session.windowList = session.windows.list()
+                session.refreshCaptureLists()
                 session.push()
             }
         }
@@ -125,10 +135,21 @@ final class DesktopCaptureSession {
         publish(value)
     }
 
+    private func refreshCaptureLists() {
+        #if canImport(TgVoipWebrtc)
+        screenList = screens.list()
+        windowList = windows.list()
+        #endif
+    }
+
     func source(_ id: String) -> DesktopCaptureSelection? {
         if let camera = cameras.first(where: { Self.id($0) == id }) { return .camera(camera) }
+        #if canImport(TgVoipWebrtc)
         if let screen = screenList.first(where: { Self.id($0) == id }) { return .desktop(screen, screens) }
         return windowList.first { Self.id($0) == id }.map { .desktop($0, windows) }
+        #else
+        return nil
+        #endif
     }
 
     var windowVisibility: Signal<Bool, NoError> { visibility.get() }
@@ -146,11 +167,15 @@ final class DesktopCaptureSession {
     }
 
     func media(_ element: Element) -> LoomNativeControl? {
+        #if canImport(TgVoipWebrtc)
         let name = element.style.image
         guard element.kind == .media, name.hasPrefix("desktopCapture:") else { return nil }
         guard case let .desktop(source, manager)? = self.source(String(name.dropFirst("desktopCapture:".count))) else { return nil }
         let scope = DesktopCaptureSourceScopeMac(source: source, data: DesktopCaptureSourceDataMac(size: CGSize(width: 135, height: 90).multipliedByScreenScale(), fps: 0.5, captureMouse: false))
         return DesktopCaptureTileControl(preview: manager.create(forScope: scope), visibility: windowVisibility, startDelay: 0.03, start: { [weak manager] in manager?.start(scope) }, stop: { [weak manager] in manager?.stop(scope) })
+        #else
+        return nil
+        #endif
     }
 
     static let previewPrefix = "desktopCapturer:preview:"
@@ -160,9 +185,13 @@ final class DesktopCaptureSession {
             guard let self else { return nil }
             let name = element.style.image
             guard name.hasPrefix(Self.previewPrefix) else { return self.media(element) }
+            #if canImport(TgVoipWebrtc)
             guard case let .desktop(source, manager)? = self.source(String(name.dropFirst(Self.previewPrefix.count))) else { return nil }
             let size = element.frame.size
             return DesktopCapturerNativePreview(source: source, manager: manager, size: size.width > 0 ? size : CGSize(width: 660, height: 360), visibility: self.windowVisibility)
+            #else
+            return nil
+            #endif
         }
     }
 

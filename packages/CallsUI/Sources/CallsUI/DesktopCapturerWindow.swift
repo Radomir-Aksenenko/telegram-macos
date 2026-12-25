@@ -3,7 +3,16 @@ import TelegramCallsCore
 import TelegramContext
 import TelegramTheme
 import TelegramUtils
+#if canImport(TgVoipWebrtc)
 import TgVoipWebrtc
+#else
+public protocol VideoSourceMac {
+    func uniqueKey() -> String
+    func title() -> String
+    func deviceIdKey() -> String
+}
+extension CameraCaptureDevice: VideoSourceMac {}
+#endif
 import Foundation
 import LoomCore
 import LoomUI

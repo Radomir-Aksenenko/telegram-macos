@@ -46,9 +46,11 @@ public final class CallNavigationLoomContent: AppearanceViewProtocol {
             if case let .attachment(window) = change { self?.windowChanged(attached: window != nil) }
         }
         screen.view.autoresizingMask = [.width]
-        screen.view.layer?.masksToBounds = false
+        screen.view.clipsContent(false)
+        #if os(macOS)
         screen.view.postsFrameChangedNotifications = true
-        cancelFrameObserver = screen.view.observeFrame { [weak self] in self?.viewFrameChanged() }
+        #endif
+        cancelFrameObserver = Hosts.current.observeFrame(of: screen.view) { [weak self] in self?.viewFrameChanged() }
         skinObserver = NotificationCenter.default.addObserver(forName: LoomSkinHost.changed, object: nil, queue: nil) { [weak self] _ in
             self?.skinChanged()
         }

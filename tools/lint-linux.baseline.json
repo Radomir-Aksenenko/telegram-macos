@@ -1,5 +1,5 @@
 {
-  "total": 330,
+  "total": 331,
   "packages": [
     "ApiCredentials",
     "AppAnalytics",
@@ -9,6 +9,7 @@
     "BroadcastPlayback",
     "BusinessUI",
     "CallVideoLayer",
+    "CallsUI",
     "ChannelSettingsUI",
     "ChatExportUI",
     "ChatHistoryModel",
@@ -97,6 +98,7 @@
     "BusinessUI": ["BusinessUI"],
     "CallVideoLayer": ["CallVideoCore", "CallVideoLayer"],
     "CallsMediaIsolation": ["CCallParts", "CallParts"],
+    "CallsUI": ["CallsUI"],
     "ChannelSettingsUI": ["ChannelSettingsUI"],
     "ChatCompactRows": ["ChatCompactRules", "ReactionsLayout"],
     "ChatCore": ["AlbumGeometry", "ChatMessageRules", "DraftSaves", "HistoryPointer"],

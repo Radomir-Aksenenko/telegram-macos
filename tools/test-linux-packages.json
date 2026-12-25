@@ -31,6 +31,7 @@
     "AppAnalytics",
     "AuthUI",
     "CallVideoLayer",
+    "CallsUI",
     "ChatExportUI",
     "ChatHistoryModel",
     "ChatModeTypes",

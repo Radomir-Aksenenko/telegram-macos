@@ -116,7 +116,7 @@ private func observeCallTermination(_ session: PCallSession) {
     } |> take(1))
     callTerminationDisposable.set((combineLatest(outcome, activeStart) |> take(1) |> deliverOnMainQueue).startStandalone(next: { [weak session] values, activeStart in
         let (outcome, reason) = values
-        let duration = activeStart.flatMap { AnalyticsValues.CallDuration(bucketing: Int(CFAbsoluteTimeGetCurrent() - $0)) }
+        let duration = activeStart.flatMap { AnalyticsValues.CallDuration(bucketing: Int(Date().timeIntervalSinceReferenceDate - $0)) }
         Analytics.shared.send(AnalyticsEvents.callEnd(duration: duration, video: session?.isVideo ?? isVideo, reason: reason))
         guard let accountContext = CallsCoreHooks.shared.accountContext(accountId) else { return }
         if let error = outcome.error {

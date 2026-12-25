@@ -19,8 +19,8 @@ private final class ParticipantPhotoLayer: LoomLayerProvider {
     private let player: MediaPlayer?
     private let fetch = MetaDisposable()
 
-    init(size: NSSize, peer: Peer, photo: TelegramPeerPhoto?, account: Account) {
-        imageLayer.layer.frame = size.bounds
+    init(size: CGSize, peer: Peer, photo: TelegramPeerPhoto?, account: Account) {
+        imageLayer.layer.frame = CGRect(origin: .zero, size: size)
         content.addSublayer(imageLayer.layer)
         if let video = photo?.image.videoRepresentations.last {
             let surface = MediaPlayerSurface()
@@ -29,8 +29,8 @@ private final class ParticipantPhotoLayer: LoomLayerProvider {
             if let start = video.startTimestamp { player.seek(timestamp: start) }
             videoSurface = surface
             self.player = player
-            surface.layer.frame = size.bounds
-            surface.bounds = size.bounds
+            surface.layer.frame = CGRect(origin: .zero, size: size)
+            surface.bounds = CGRect(origin: .zero, size: size)
             content.addSublayer(surface.layer)
             player.attachPlayerSurface(surface)
             player.play()
@@ -43,9 +43,9 @@ private final class ParticipantPhotoLayer: LoomLayerProvider {
     deinit { fetch.dispose() }
 
     func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {
-        imageLayer.layer.frame = size.bounds
-        videoSurface?.layer.frame = size.bounds
-        videoSurface?.bounds = size.bounds
+        imageLayer.layer.frame = CGRect(origin: .zero, size: size)
+        videoSurface?.layer.frame = CGRect(origin: .zero, size: size)
+        videoSurface?.bounds = CGRect(origin: .zero, size: size)
     }
 
     func attached(to view: LoomHost?) {
@@ -111,7 +111,7 @@ private final class ParticipantPhotoGallery {
 }
 
 public final class GroupCallAvatarMenuItem: ContextMenuItem {
-    private static let size = NSSize(width: 190, height: 194)
+    private static let size = CGSize(width: 190, height: 194)
     private static let source = LoomScreenSource.bundled(id: "calls.participant.photos", bundle: .module)
     private let name: String
     private let makeMedia: () -> LoomViewSlot
@@ -128,11 +128,11 @@ public final class GroupCallAvatarMenuItem: ContextMenuItem {
         #else
         let document = try? source.bundledDocument()
         #endif
-        guard let document, let environment = InputDataUIHooks.shared.loomEnvironment(theme) else { return LoomView(document: Document(nodes: []), frame: size.bounds) }
-        let initialSize = NSSize(width: size.width + 2, height: size.height + 2)
+        guard let document, let environment = InputDataUIHooks.shared.loomEnvironment(theme) else { return LoomView(document: Document(nodes: []), frame: CGRect(origin: .zero, size: size)) }
+        let initialSize = CGSize(width: size.width + 2, height: size.height + 2)
         let gallery = ParticipantPhotoGallery(fallback: ParticipantPhotoLayer(size: initialSize, peer: peer, photo: nil, account: context.account))
         let loom = LoomView(document: document, context: environment.context, initialState: ["name": .string(peer.displayTitle)],
-                            frame: size.bounds, layers: gallery.layer(for:), trust: .app, rendersInitially: false)
+                            frame: CGRect(origin: .zero, size: size), layers: gallery.layer(for:), trust: .app, rendersInitially: false)
         loom.backgroundToken = "clear"
         loom.acceptsFocus = false
         loom.autoresizingMask = [.width, .height]

@@ -1,9 +1,10 @@
-import AppKit
 import LoomCore
 import Postbox
 import TelegramCallsCore
 import TelegramCore
-import LoomAppKit; import FoundationUtils; import Colors
+import Foundation
+import FoundationUtils
+import Colors
 import XCTest
 @testable import CallsUI
 
@@ -52,7 +53,7 @@ final class CallsCompactBehaviorTests: XCTestCase {
         ]
         for (state, phase) in phases { XCTAssertEqual(facts(state)["phase"], phase) }
         XCTAssertEqual(facts(.requesting(true))["reached"], .bool(true))
-        XCTAssertEqual(facts(.active(5, 4, Data()))["start"], .double(5 + kCFAbsoluteTimeIntervalSince1970))
+        XCTAssertEqual(facts(.active(5, 4, Data()))["start"], .double(5 + Date.timeIntervalBetween1970AndReferenceDate))
         XCTAssertEqual(facts(.terminated(nil, .ended(.busy), false))["reason"], "busy")
         XCTAssertEqual(facts(.terminated(nil, .ended(.busy), false))["canRecall"], .bool(true))
         XCTAssertEqual(facts(.terminated(nil, .error(.generic), false))["reason"], "error")
