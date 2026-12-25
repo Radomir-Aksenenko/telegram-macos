@@ -1,6 +1,5 @@
 import AppWiring
 import InputDataUI
-import ChatHistoryModel
 import ChatListUI
 import ChatUI
 import FeatureNavigation
@@ -17,7 +16,6 @@ import SharedCore
 import LocalAnimations
 import TelegramMediaResources
 import MediaDecodeXPC
-import MediaRecorder
 import AssistantStudio
 #if !APP_STORE
 import SettingsUI
@@ -108,18 +106,14 @@ let hookInstallers: [() -> Void] = [
     },
     installLockdownChatNavigation,
     installMessageTextUtilsHooks,
-    installInstantPageUIHooks,
     installBrowserUIHooks,
     installCallUIHooks,
     installStarsUIHooks,
-    installMediaRecorderUIHooks,
     installGalleryUIHooks,
     installPollResultsUIHooks,
     installSettingsUIHooks,
     installKeyboardShortcuts,
     installStoriesUIHooks,
-    { ChatHistoryModelHooks.installChat() },
-    installChatInterfaceUIHooks,
     installChatModelPreviewHooks,
     installWidgetEngineService,
     installChatHistoryUIHooks,

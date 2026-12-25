@@ -10,6 +10,7 @@ import ChatUI
 import Colors
 import DataUsageUI
 import EntertainmentUI
+import InstantPageRendering
 import InstantPageUI
 import StatisticsUI
 import FeatureNavigation
@@ -36,6 +37,7 @@ import PreviewSenderUI
 import QrStudioUI
 import StarsUI
 import SwiftSignalKit
+import TelegramCallsCore
 import TelegramContext
 import TelegramCore
 import TelegramMedia
@@ -131,8 +133,23 @@ public enum AppHooks {
         installPaymentsHooks(.init(meUrlHost: { account()?.meUrlHost }))
         MediaRenderHooks.install(media(account))
         VideoRecorderPresentationHooks.shared = videoRecorderPresentationHooks()
+        ChatHistoryModelHooks.installChat()
+        MediaRecorderHooks.installChat(recordingNotStored: { context, sentDuration in
+            Queue.mainQueue().async { showVoiceNotStoredWarning(sentDuration: sentDuration, context: context) }
+        }, videoNotStored: { context, duration, isSent in
+            Queue.mainQueue().async { showVideoNotStoredWarning(duration: duration, isSent: isSent, context: context) }
+        })
+        installInstantPageHooks(InstantPageHooks(audioPlayer: { (account()?.sharedContext as? AppShared)?.getAudioPlayer() }))
         ChatHistoryUIHooks.install(history)
         PeerModerationHooks.install(moderation)
+        AppActions.register(.chatListCrashReportCard) { context, _ in makeChatListCrashReportCard(context) }
+        AppActions.register(.chatInterfaceMakeGroupCallPanelData) { context, input in
+            guard let shared = context.sharedContext as? AppShared else { return .single(nil) }
+            let (peerId, isChannel, data) = input
+            return shared.groupCallContext |> take(1) |> mapToSignalPromotingError { groupCallContext in
+                .single(GroupCallPanelData(peerId: peerId, isChannel: isChannel, info: data.info, topParticipants: data.topParticipants, participantCount: data.info.participantCount, activeSpeakers: [], groupCall: groupCallContext))
+            }
+        }
         AppActions.register(.chatInterfaceNewsFeedEnabled) { context, _ in newsFeedEnabled(context: context) }
         register(.linkPreview, or: nil) { context, preview in
             context.loomAppData.linkPreview(existing: preview.existingURL) { [weak preview] url, webpage in

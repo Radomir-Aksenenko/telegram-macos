@@ -78,6 +78,7 @@ public extension AppHooks {
                 if let source = ChatReactionSlot.source(for: slot) { window.show(source) }
             }
         }
+        hooks.checkForUpdates = { if let links = AppLinks.shared { links.update(false) } }
         hooks.messageNewReactions = { $0.newReactions(with: $1, isTags: $2) }
         return hooks
     }

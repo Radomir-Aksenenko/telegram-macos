@@ -162,7 +162,6 @@ private func installChatListAppActions() {
         confirmLockdownChat(context: context, peerId: peerId) { appDelegate?.supportAccountContextValue?.openChat(peerId: peerId, parent: context) }
     }
     AppActions.register(.featureExternalContext) { appDelegate?.supportAccountContextValue?.getExternalContext(peerId: $1, accountId: $0.account.id) }
-    AppActions.register(.chatListCrashReportCard) { context, _ in makeChatListCrashReportCard(context) }
 }
 
 private func installStarsAppActions() {

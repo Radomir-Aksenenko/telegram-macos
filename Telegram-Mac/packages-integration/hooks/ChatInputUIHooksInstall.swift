@@ -59,7 +59,7 @@ func installChatInputUIHooks() {
         return matched
     }
     let hooks = ChatInputUIHooks(bindEntertainment: { chat in
-        EntertainmentPanel.binding(chat.context.bindings.entertainmentViewController)?.update(with: chat)
+        EntertainmentPanel.binding(chat.interactionContext.bindings.entertainmentViewController)?.update(with: chat)
     }, wallet: makeChatInputWalletHooks(), highlightRichTextSyntax: { language, code, theme, completion in
         let presentationTheme = theme()
         let themeKeys = generateSyntaxThemeParams(presentationTheme, bubbled: false, isIncoming: false)
