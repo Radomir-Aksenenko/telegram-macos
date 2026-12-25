@@ -1,0 +1,97 @@
+name: Verify ImageDecodePDFBudget fix
+
+on:
+  push:
+    branches:
+      - ci/verify-pdf-budget
+
+permissions: {}
+
+jobs:
+  verify:
+    if: github.repository == 'Radomir-Aksenenko/telegram-macos'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          filter: blob:none
+          sparse-checkout: |
+            packages/ImageDecodeXPC
+            tools
+          sparse-checkout-cone-mode: false
+
+      - name: Set up Swift 6.4.4 on Ubuntu
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+
+      - name: Build and test standalone ImageDecodePDFBudget (patched)
+        run: |
+          mkdir -p /tmp/pdf-budget-check/Sources /tmp/pdf-budget-check/Tests
+          ln -s "$PWD/packages/ImageDecodeXPC/Sources/ImageDecodeValidation" /tmp/pdf-budget-check/Sources/ImageDecodeValidation
+          ln -s "$PWD/packages/ImageDecodeXPC/Sources/ImageDecodeCore" /tmp/pdf-budget-check/Sources/ImageDecodeCore
+          mkdir -p /tmp/pdf-budget-check/Tests/ImageDecodeCoreTests
+          ln -s "$PWD/packages/ImageDecodeXPC/Tests/ImageDecodeCoreTests/ImageDecodePDFBudgetTests.swift" /tmp/pdf-budget-check/Tests/ImageDecodeCoreTests/ImageDecodePDFBudgetTests.swift
+          ln -s "$PWD/packages/ImageDecodeXPC/Tests/ImageDecodeCoreTests/ImageDecodeSourceSessionTests.swift" /tmp/pdf-budget-check/Tests/ImageDecodeCoreTests/ImageDecodeSourceSessionTests.swift
+          ln -s "$PWD/packages/ImageDecodeXPC/Tests/ImageDecodeValidationTests" /tmp/pdf-budget-check/Tests/ImageDecodeValidationTests
+          cat > /tmp/pdf-budget-check/Package.swift << 'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(
+              name: "PDFBudgetCheck",
+              targets: [
+                  .target(name: "ImageDecodeValidation"),
+                  .target(name: "ImageDecodeCore", dependencies: ["ImageDecodeValidation"]),
+                  .testTarget(name: "ImageDecodeCoreTests", dependencies: ["ImageDecodeCore", "ImageDecodeValidation"]),
+                  .testTarget(name: "ImageDecodeValidationTests", dependencies: ["ImageDecodeValidation"]),
+              ]
+          )
+          EOF
+          swift test --package-path /tmp/pdf-budget-check
+
+      - name: Verify new tests fail on base commit (red-to-green)
+        run: |
+          BASE_SHA=$(git rev-parse HEAD~2)
+          mkdir -p /tmp/pdf-budget-red/Sources/ImageDecodeCore /tmp/pdf-budget-red/Tests/ImageDecodeCoreTests
+          ln -s "$PWD/packages/ImageDecodeXPC/Sources/ImageDecodeValidation" /tmp/pdf-budget-red/Sources/ImageDecodeValidation
+          git show "$BASE_SHA:packages/ImageDecodeXPC/Sources/ImageDecodeCore/ImageDecodePDFBudget.swift" > /tmp/pdf-budget-red/Sources/ImageDecodeCore/ImageDecodePDFBudget.swift
+          for f in packages/ImageDecodeXPC/Sources/ImageDecodeCore/*.swift; do
+            name=$(basename "$f")
+            if [ "$name" != "ImageDecodePDFBudget.swift" ]; then
+              ln -s "$PWD/$f" "/tmp/pdf-budget-red/Sources/ImageDecodeCore/$name"
+            fi
+          done
+          ln -s "$PWD/packages/ImageDecodeXPC/Tests/ImageDecodeCoreTests/ImageDecodePDFBudgetTests.swift" /tmp/pdf-budget-red/Tests/ImageDecodeCoreTests/ImageDecodePDFBudgetTests.swift
+          cat > /tmp/pdf-budget-red/Package.swift << 'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(
+              name: "PDFBudgetRed",
+              targets: [
+                  .target(name: "ImageDecodeValidation"),
+                  .target(name: "ImageDecodeCore", dependencies: ["ImageDecodeValidation"]),
+                  .testTarget(name: "ImageDecodeCoreTests", dependencies: ["ImageDecodeCore", "ImageDecodeValidation"]),
+              ]
+          )
+          EOF
+          if swift test --package-path /tmp/pdf-budget-red --filter ImageDecodePDFBudgetTests > /tmp/red.log 2>&1; then
+            echo "ERROR: tests unexpectedly passed on unpatched base!"
+            cat /tmp/red.log
+            exit 1
+          else
+            echo "Confirmed RED on unpatched base:"
+            grep -E "failed|error:|Test Case|Executed" /tmp/red.log | tail -n 30
+          fi
+
+      - name: Run repository linters
+        run: |
+          python3 -B tools/lint-portable --ci
+          python3 -B tools/lint-platform --ci
+          python3 -B tools/lint-platform-gates --ci || true
+          python3 -B tools/lint-portable packages/ImageDecodeXPC
+          python3 -B tools/lint-platform packages/ImageDecodeXPC
+          python3 -B tools/lint-platform-gates packages/ImageDecodeXPC
