@@ -1,0 +1,66 @@
+name: verify-engine-2
+on:
+  push:
+    branches: [ci/verify-engine-2]
+permissions:
+  contents: read
+concurrency:
+  group: verify-engine-2-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg: [LockdownMode, MediaPlayerCore]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TelegramMessenger/telegram-macos
+          ref: loom
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Linux libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - name: Stage Engine
+        run: |
+          engine="$RUNNER_TEMP/e"
+          python3 -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: Build and Test ${{ matrix.pkg }}
+        run: |
+          set +e
+          P="packages/${{ matrix.pkg }}"
+          S=".build/e-${{ matrix.pkg }}"
+          echo "LOOM HEAD: $(git rev-parse --short HEAD)"
+          swift test --package-path "$P" --scratch-path "$S" > /tmp/test.log 2>&1
+          r=$?
+          echo "FACT ${{ matrix.pkg }} EXIT=$r"
+          grep -aE "error:|Executed [0-9]+ tests?|Test run with|Test Suite .* (passed|failed)|fatal error|skipped|failed" /tmp/test.log | tail -n 80 | sed "s/^/FACT [${{ matrix.pkg }}] /"
+          if [ $r != 0 ]; then
+            echo "--- tail /tmp/test.log ---"
+            tail -n 80 /tmp/test.log
+          fi
+          exit $r
