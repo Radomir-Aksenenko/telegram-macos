@@ -1,0 +1,81 @@
+name: Probe Windows Packages (#3286)
+on:
+  push:
+    branches: [ci/probe-windows]
+permissions:
+  contents: read
+concurrency:
+  group: probe-windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+      - name: Probe standalone packages (no engine)
+        run: |
+          set +e +o pipefail
+          F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          for PKG in ApiCredentials BoundedInflate CurrencyFormat HiddenChats ImageDecodePortable PlatformIsolation Strings Svg WidgetRenderXPC LiveCaptions TelegramCallsCore ChatExportUI; do
+            P="packages/$PKG"
+            S=".build/pw-$PKG"
+            swift build --build-tests --package-path "$P" --scratch-path "$S" $F > "b-$PKG.log" 2>&1; br=$?
+            if [ $br -ne 0 ]; then
+              echo "PROBE $PKG BUILD=FAIL($br)"
+              sed 's/\x1b\[[0-9;]*m//g' "b-$PKG.log" | grep -aE "error:|undefined|cannot find|no member" | sort -u | head -15 | cut -c1-350 | sed "s/^/  ERR $PKG: /"
+              continue
+            fi
+            timeout 300 swift test --skip-build --package-path "$P" --scratch-path "$S" $F > "t-$PKG.log" 2>&1; tr=$?
+            summary=$(grep -aoE "Executed [0-9]+ tests?, with [0-9]+ failures?|Test run with [0-9]+ tests?.*" "t-$PKG.log" | sort -u | tr '\n' ';')
+            if [ $tr -ne 0 ]; then
+              echo "PROBE $PKG BUILD=OK TEST=FAIL($tr) $summary"
+              sed 's/\x1b\[[0-9;]*m//g' "t-$PKG.log" | grep -aE "failed|error:|Fatal|crashed|XCTAssert" | head -15 | cut -c1-350 | sed "s/^/  TFAIL $PKG: /"
+            else
+              echo "PROBE $PKG BUILD=OK TEST=PASS $summary"
+            fi
+          done
+      - name: Probe DocumentXPC (no engine)
+        run: |
+          set +e +o pipefail
+          F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          P="packages/DocumentXPC"
+          S=".build/pw-DocumentXPC"
+          swift build --build-tests --package-path "$P" --scratch-path "$S" $F > b-DocumentXPC.log 2>&1; br=$?
+          if [ $br -ne 0 ]; then
+            echo "PROBE DocumentXPC BUILD=FAIL($br)"
+            sed 's/\x1b\[[0-9;]*m//g' b-DocumentXPC.log | grep -aE "error:|undefined|cannot find|no member" | sort -u | head -20 | cut -c1-350 | sed "s/^/  ERR DocumentXPC: /"
+          else
+            timeout 300 swift test --skip-build --package-path "$P" --scratch-path "$S" $F > t-DocumentXPC.log 2>&1; tr=$?
+            summary=$(grep -aoE "Executed [0-9]+ tests?, with [0-9]+ failures?|Test run with [0-9]+ tests?.*" t-DocumentXPC.log | sort -u | tr '\n' ';')
+            echo "PROBE DocumentXPC BUILD=OK TEST=$tr $summary"
+            [ $tr -ne 0 ] && sed 's/\x1b\[[0-9;]*m//g' t-DocumentXPC.log | grep -aE "failed|error:|Fatal|crashed|XCTAssert" | head -20 | cut -c1-350 | sed "s/^/  TFAIL DocumentXPC: /"
+          fi
