@@ -1,0 +1,102 @@
+name: Verify Loom HostMenu on Ubuntu 24.04
+
+on:
+  push:
+    branches: [ci/verify-loom-host-menu]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-loom-host-menu
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: HostMenuTests + unsafe-diff + mutations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Clone Radomir-Aksenenko/Loom launch/host-menu-live-update
+        run: |
+          git clone --no-tags --depth 20 --branch launch/host-menu-live-update https://github.com/Radomir-Aksenenko/Loom.git loom
+          git -C loom log --oneline -n 3
+      - name: Check unsafe-diff
+        working-directory: loom
+        run: scripts/unsafe-diff.sh 7b5555691 6b683bd33
+      - name: Install GPUI Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+      - name: Import Swift signing keys for Swiftly
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Cache Rust target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            loom/Devkit/gpui/target
+          key: loom-gpui-${{ runner.os }}-${{ hashFiles('loom/Devkit/gpui/Cargo.lock') }}
+      - name: Build libloom_gpui
+        working-directory: loom/Devkit/gpui
+        run: cargo build --release --locked
+      - name: Run HostMenuTests and HostMenuRowsTests (fixed)
+        working-directory: loom
+        env:
+          LOOM_HOST_LIBRARY: ${{ github.workspace }}/loom/Devkit/gpui/target/release
+          LD_LIBRARY_PATH: ${{ github.workspace }}/loom/Devkit/gpui/target/release
+        run: swift test --package-path Devkit/desktop --filter 'HostMenuTests|HostMenuRowsTests'
+      - name: Run 3 individual mutation checks
+        working-directory: loom
+        env:
+          LOOM_HOST_LIBRARY: ${{ github.workspace }}/loom/Devkit/gpui/target/release
+          LD_LIBRARY_PATH: ${{ github.workspace }}/loom/Devkit/gpui/target/release
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess, sys
+
+          path = pathlib.Path("Devkit/desktop/Sources/LoomDesktop/HostMenu.swift")
+          fixed = path.read_text()
+          mutations = [
+              (
+                  "line317-covering-selectable",
+                  "level.selected = level.entries[row].selectable && level.entries[row].enabled ? row : nil",
+                  "level.selected = level.entries[row].enabled ? row : nil",
+                  "testUnselectableRowsDoNotBecomeSelectedOnUpdateOrCoveringOpen",
+              ),
+              (
+                  "line673-parentRow-vs-selected",
+                  "guard let parent = old.parentRow, levels[index - 1].rows.indices.contains(parent) else { break }",
+                  "guard let parent = levels[index - 1].selected ?? old.parentRow, levels[index - 1].rows.indices.contains(parent) else { break }",
+                  "testAnUpdateKeepsTheOpenSubmenuWhenAnotherRowIsHovered",
+              ),
+              (
+                  "line683-update-selectable",
+                  "level.selected = old.selected.flatMap { row in old.rows.indices.contains(row) ? items.firstIndex { $0.id == old.rows[row].item.id && $0.entry.selectable && $0.entry.enabled } : nil }",
+                  "level.selected = old.selected.flatMap { row in items.firstIndex { $0.id == old.rows[row].item.id && $0.entry.enabled } }",
+                  "testUnselectableRowsDoNotBecomeSelectedOnUpdateOrCoveringOpen",
+              ),
+          ]
+          try:
+              for name, new, old, filt in mutations:
+                  assert fixed.count(new) == 1, f"expected 1 occurrence for {name}"
+                  path.write_text(fixed.replace(new, old, 1))
+                  res = subprocess.run(
+                      ["swift", "test", "--package-path", "Devkit/desktop", "--filter", filt],
+                      capture_output=True, text=True
+                  )
+                  if res.returncode == 0:
+                      print(f"FAIL (survived): {name}")
+                      sys.exit(1)
+                  lines = [l for l in (res.stdout + "\n" + res.stderr).splitlines() if "failed" in l.lower() or "error:" in l.lower() or "XCTAssert" in l]
+                  print(f"KILLED: {name} (exit={res.returncode})")
+                  for l in lines[-6:]:
+                      print("  " + l)
+          finally:
+              path.write_text(fixed)
+          print("ALL 3/3 MUTATIONS KILLED")
+          PY
