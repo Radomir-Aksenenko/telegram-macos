@@ -373,14 +373,10 @@ private final class SystemWindowsCaptureRegistry: WindowsCaptureRegistry {
         return String(decoding: units.prefix(Int(count)), as: UTF16.self)
     }
 
-    private static let maximumValueBytes = 65_536
     private static let access: REGSAM = REGSAM(KEY_QUERY_VALUE | KEY_ENUMERATE_SUB_KEYS | KEY_WOW64_64KEY)
 
     private func openKey(_ path: String) -> HKEY? {
-        var key: HKEY?
-        let wide = Array(path.utf16) + [0]
-        guard RegOpenKeyExW(HKEY_LOCAL_MACHINE, wide, 0, Self.access, &key) == ERROR_SUCCESS else { return nil }
-        return key
+        WindowsRegistry.openKey(HKEY_LOCAL_MACHINE, at: path, access: Self.access)
     }
 
     func subkeyNames(at path: String) -> [String] {
@@ -404,18 +400,7 @@ private final class SystemWindowsCaptureRegistry: WindowsCaptureRegistry {
     }
 
     func stringValue(_ name: String, at path: String) -> String? {
-        guard let (type, bytes) = rawValue(name, at: path),
-              type == DWORD(REG_SZ) || type == DWORD(REG_EXPAND_SZ),
-              bytes.count >= 2 else { return nil }
-        let unitCount = bytes.count / 2
-        var units: [UInt16] = []
-        units.reserveCapacity(unitCount)
-        for index in 0..<unitCount {
-            let unit = UInt16(bytes[index * 2]) | (UInt16(bytes[index * 2 + 1]) << 8)
-            if unit == 0 { break }
-            units.append(unit)
-        }
-        return String(decoding: units, as: UTF16.self)
+        rawValue(name, at: path).flatMap { WindowsRegistry.decodeString(type: $0.0, bytes: $0.1) }
     }
 
     func dwordValue(_ name: String, at path: String) -> UInt32? {
@@ -445,17 +430,7 @@ private final class SystemWindowsCaptureRegistry: WindowsCaptureRegistry {
     }
 
     private func rawValue(_ name: String, at path: String) -> (DWORD, [UInt8])? {
-        guard let key = openKey(path) else { return nil }
-        defer { RegCloseKey(key) }
-        let wideName = Array(name.utf16) + [0]
-        var type: DWORD = 0
-        var size: DWORD = 0
-        guard RegQueryValueExW(key, wideName, nil, &type, nil, &size) == ERROR_SUCCESS,
-              size > 0, Int(size) <= Self.maximumValueBytes else { return nil }
-        var bytes = [UInt8](repeating: 0, count: Int(size))
-        var actual = size
-        guard RegQueryValueExW(key, wideName, nil, &type, &bytes, &actual) == ERROR_SUCCESS else { return nil }
-        return (type, Array(bytes.prefix(Int(actual))))
+        WindowsRegistry.rawValue(name, in: HKEY_LOCAL_MACHINE, at: path, access: Self.access)
     }
 
     private static func decodeFixedWideString(_ tuple: Any) -> String? {

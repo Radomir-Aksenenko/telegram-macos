@@ -230,7 +230,7 @@ enum WindowsFilePath {
         return parts.url
     }
 
-    static func normalizeReturnedPath(_ raw: String) -> String? {
+    static func normalizeReturnedPath(_ raw: String, strippingTrailingSeparator: Bool = false) -> String? {
         guard !raw.isEmpty, raw.utf16.count < 32_768,
               !raw.utf8.contains(where: { $0 < 32 }) else { return nil }
         var path = raw
@@ -242,6 +242,7 @@ enum WindowsFilePath {
                 path = remainder
             }
         }
+        if strippingTrailingSeparator, path.count > 3, path.hasSuffix("\\") { path.removeLast() }
         return validWindowsPath(path) ? path : nil
     }
 

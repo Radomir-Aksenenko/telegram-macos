@@ -57,7 +57,7 @@ public final class WindowsWorkspace: DesktopWorkspace {
     }
 
     @discardableResult
-    public override func openFile(_ path: String) -> Bool { Self.normalizeWindowsPath(path).map(shell.openFile) ?? false }
+    public override func openFile(_ path: String) -> Bool { WindowsFilePath.normalizeReturnedPath(path, strippingTrailingSeparator: true).map(shell.openFile) ?? false }
 
     public override func activateFileViewerSelecting(_ urls: [URL]) {
         let groups = Self.groupFileViewerItems(urls, item: WindowsFilePath.windowsPath(from:), folder: Self.parentFolder(of:), key: { Array($0.lowercased().utf16) })
@@ -134,7 +134,7 @@ public final class WindowsWorkspace: DesktopWorkspace {
     public override func iconImage(forFile path: String, pixelSize: CGSize) -> PlatformImage? {
         guard let icons else { return super.iconImage(forFile: path, pixelSize: pixelSize) }
         let nativePath = path.replacingOccurrences(of: "/", with: "\\")
-        guard let path = Self.normalizeWindowsPath(nativePath), WindowsFilePath.isLocalItem(path) else { return nil }
+        guard let path = WindowsFilePath.normalizeReturnedPath(nativePath, strippingTrailingSeparator: true), WindowsFilePath.isLocalItem(path) else { return nil }
         return icons.image(path: path, size: pixelSize)
     }
 
@@ -153,24 +153,6 @@ public final class WindowsWorkspace: DesktopWorkspace {
     public override func becomeDefaultApplication(toOpenURLsWithScheme scheme: String) {
         guard let linkHandler else { return super.becomeDefaultApplication(toOpenURLsWithScheme: scheme) }
         linkHandler.register(scheme: scheme)
-    }
-
-    private static func normalizeWindowsPath(_ raw: String) -> String? {
-        guard !raw.isEmpty, raw.utf16.count < 32_768,
-              !raw.utf8.contains(where: { $0 < 32 }) else { return nil }
-        var path = raw
-        if path.hasPrefix("\\\\?\\") {
-            let remainder = String(path.dropFirst(4))
-            if remainder.count > 4, remainder.prefix(4).lowercased() == "unc\\" {
-                path = "\\\\" + remainder.dropFirst(4)
-            } else {
-                path = remainder
-            }
-        }
-        if path.count > 3, path.hasSuffix("\\") {
-            path.removeLast()
-        }
-        return WindowsFilePath.validWindowsPath(path) ? path : nil
     }
 
     private static func isRecyclable(_ path: String) -> Bool {
@@ -194,7 +176,6 @@ public final class WindowsWorkspace: DesktopWorkspace {
     }
 
     private static func fileURL(from rawPath: String) -> URL? {
-        guard let path = normalizeWindowsPath(rawPath) else { return nil }
-        return WindowsFilePath.fileURL(from: path, isDirectory: false)
+        WindowsFilePath.normalizeReturnedPath(rawPath, strippingTrailingSeparator: true).flatMap { WindowsFilePath.fileURL(from: $0, isDirectory: false) }
     }
 }
