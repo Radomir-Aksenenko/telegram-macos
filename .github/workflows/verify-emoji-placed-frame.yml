@@ -1,0 +1,83 @@
+name: Verify RichTextEditorViews placedFrame
+
+'on':
+  push:
+    branches: [ci/verify-emoji-placed-frame]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-emoji-placed-frame-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.repository == 'Radomir-Aksenenko/telegram-macos'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true && git config --global url."https://github.com/".insteadOf "git@github.com:"
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: fix/emoji-layer-remembered-frame
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Submodules
+        run: |
+          set -euo pipefail
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Linux libs
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm
+      - name: Stage engine and verify before/after
+        run: |
+          set -euo pipefail
+          PY=""
+          for cand in python3 python; do
+            p="$(command -v "$cand" 2>/dev/null || true)"
+            if [ -n "$p" ] && [[ "$p" != *WindowsApps* ]]; then PY="$p"; break; fi
+          done
+          if [ -z "$PY" ]; then
+            PY="$(find /c/hostedtoolcache/windows/Python "$LOCALAPPDATA/Programs/Python" -maxdepth 3 -name python.exe 2>/dev/null | head -n 1 || true)"
+          fi
+          [ -n "$PY" ] || { echo "python not found"; exit 1; }
+          engine="$("$PY" -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          "$PY" -B tools/engine/stage.py "$engine"
+          export TELEGRAM_ENGINE="$engine"
+          rm -rf "$engine/cache"/lean-*
+          (cd "$engine" && cargo build --release --manifest-path native/Cargo.toml)
+          F=""
+          [ "$RUNNER_OS" = Windows ] && F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+
+          echo "=== 1. BEFORE FIX (unmodified DocumentCanvasView+Emoji.swift from HEAD~1) ==="
+          git checkout HEAD~1 -- packages/RichTextEditorViews/Sources/RichTextEditorViews/Canvas/DocumentCanvasView+Emoji.swift
+          set +e
+          swift test --package-path packages/RichTextEditorViews --scratch-path .build/rt $F --filter RichTextEditorViewsTests.EmojiTests
+          before_rc=$?
+          set -e
+          echo "BEFORE_EMOJI_RC=$before_rc"
+          [ "$before_rc" -ne 0 ] || { echo "Expected EmojiTests to fail before fix"; exit 1; }
+
+          echo "=== 2. AFTER FIX (full RichTextEditorViews suite) ==="
+          git checkout HEAD -- packages/RichTextEditorViews/Sources/RichTextEditorViews/Canvas/DocumentCanvasView+Emoji.swift
+          swift test --package-path packages/RichTextEditorViews --scratch-path .build/rt $F
