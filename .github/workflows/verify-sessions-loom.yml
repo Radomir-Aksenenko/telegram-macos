@@ -1,0 +1,44 @@
+name: Verify sessions Loom cleanup (#3885)
+
+'on':
+  push:
+    branches: [ci/verify-sessions-loom]
+
+permissions: {}
+
+jobs:
+  verify:
+    if: github.repository == 'Radomir-Aksenenko/telegram-macos'
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - name: Fetch sparse checkout and Loom pin
+        run: |
+          set -euo pipefail
+          git init --quiet .
+          git config core.autocrlf false
+          git remote add origin https://github.com/Radomir-Aksenenko/telegram-macos.git
+          git sparse-checkout set --no-cone '/packages/LoomTelegramCLI/' '/packages/LoomTelegram/' '/packages/LoomTelegramAPI/' '/packages/LoomStore/' '/packages/LoomCompilerXPC/' '/packages/BoundedInflate/' '/packages/PlatformServices/' '/packages/PlatformIsolation/' '/packages/PlatformMac/' '/packages/Strings/' '/packages/UniqueGiftRenderer/' '/packages/SettingsUI/Sources/SettingsUI/Loom/' '/packages/Loom/' '/tools/loom-bindings' '/tools/loom_app_data.py' '/tools/l10n_generate.py' '/Telegram-Mac/en.lproj/'
+          git fetch --no-tags --filter=blob:none --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          loomPin="$(git rev-parse HEAD:packages/Loom)"
+          git init -q packages/Loom
+          git -C packages/Loom fetch --quiet --depth=1 --no-tags https://github.com/TelegramMessenger/Loom.git "$loomPin"
+          git -C packages/Loom checkout -q --detach FETCH_HEAD
+          echo "Testing $GITHUB_SHA with Loom $loomPin"
+
+      - name: Build loomc-telegram and run check/test on sessions Loom screens
+        run: |
+          set -euo pipefail
+          swift --version
+          swift build --package-path packages/LoomTelegramCLI --product loomc-telegram
+          BIN="$(swift build --package-path packages/LoomTelegramCLI --show-bin-path)"
+          LOOMC="$BIN/loomc-telegram"
+          for f in sessions.shared.loom sessions.session.loom settings.sessions.loom; do
+            echo "=== check $f ==="
+            "$LOOMC" check --repo . "packages/SettingsUI/Sources/SettingsUI/Loom/$f"
+          done
+          for f in sessions.session.test.loom settings.sessions.test.loom; do
+            echo "=== test $f ==="
+            "$LOOMC" test --repo . "packages/SettingsUI/Sources/SettingsUI/Loom/$f"
+          done
