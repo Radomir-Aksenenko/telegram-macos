@@ -50,6 +50,7 @@
     "PeerModerationUI",
     "PollResultsUI",
     "PremiumUI",
+    "PrivateCallScreen",
     "SharedCore",
     "TelegramCallsCore",
     "TelegramContext",

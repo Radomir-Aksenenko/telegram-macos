@@ -1,3 +1,6 @@
+#if canImport(AppKit)
+import AppKit
+#endif
 import Foundation
 import InputDataUI
 import XCTest
@@ -29,7 +32,7 @@ enum TestStrings {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let url = root.appendingPathComponent("Telegram-Mac/en.lproj/Localizable.strings")
-        guard let dict = NSDictionary(contentsOf: url) as? [String: String] else {
+        guard let data = try? Data(contentsOf: url), let dict = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: String] else {
             return false
         }
         let entries = dict.map { LocalizationEntry.string(key: $0.key, value: $0.value) }
@@ -78,7 +81,7 @@ func legacyCallColors(_ stateIndex: Int) -> [String] {
 }
 
 func startedSecondsAgo(_ seconds: Double) -> Double {
-    return CFAbsoluteTimeGetCurrent() - seconds
+    return Date().timeIntervalSinceReferenceDate - seconds
 }
 
 let conferenceMessageId = MessageId(peerId: PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(9)), namespace: Namespaces.Message.Cloud, id: 42)
@@ -106,6 +109,7 @@ extension PeerCallSurface {
     var keyShown: Bool { loomView?.runtime.value(of: "keyShown")?.isTruthy == true }
 }
 
+#if canImport(AppKit)
 extension PeerCallPresenter {
     func callTarget(at point: NSPoint) -> AnyObject? {
         guard let content = loomSurface?.view else { return nil }
@@ -126,3 +130,4 @@ extension PeerCallPresenter {
         return [content]
     }
 }
+#endif

@@ -5,7 +5,7 @@ import LoomUI
 struct PeerCallSurfaceUpdate {
     var state: PeerCallState
     var arguments: Arguments
-    var size: NSSize
+    var size: CGSize
     var animated: Bool
     var videos: [PeerCallVideoFrames.Video]
 }
@@ -61,7 +61,9 @@ final class PeerCallSurface {
         self.media = media
         self.controller = controller
         controller.loadViewIfNeeded(.zero)
+        #if os(macOS)
         loomView?.dragThreshold = 0
+        #endif
         loomView?.passesThroughNonInteractive = true
         loomView?.claimsUnhandledHit = { _ in true }
         media.audioLevel = { [weak controller] level in
@@ -72,7 +74,7 @@ final class PeerCallSurface {
     private(set) lazy var view = controller.view
     var loomView: LoomView? { controller.loomView }
 
-    var frame: NSRect {
+    var frame: CGRect {
         get { view.frame }
         set {
             let sizeChanged = view.frame.size != newValue.size || loomView?.frame.size != newValue.size
@@ -81,9 +83,9 @@ final class PeerCallSurface {
         }
     }
 
-    func resize(to size: NSSize) {
+    func resize(to size: CGSize) {
         if frame.size != size || loomView?.frame.size != size {
-            frame = NSRect(origin: frame.origin, size: size)
+            frame = CGRect(origin: frame.origin, size: size)
         }
     }
 
@@ -118,16 +120,30 @@ public enum PeerCallChromePrewarm {
         run(dark: dark, environment: environment, onLoaded: nil)
     }
 
+    private static func withPool(_ body: () -> Void) {
+        #if canImport(ObjectiveC)
+        autoreleasepool(invoking: body)
+        #else
+        body()
+        #endif
+    }
+
+    private static func warmMaterial(dark: Bool) {
+        #if os(macOS)
+        LoomMaterialWarmup.warm("dark", dark: dark)
+        #endif
+    }
+
     static func run(dark: Bool, environment: LoomUIEnvironment?, onLoaded: ((LoomScreenController, PeerCallMedia) -> Void)?) {
-        autoreleasepool {
+        withPool {
             _ = try? LoomScreenSource.bundled(id: "call.peer", bundle: .module).bundledDocument()
-            LoomMaterialWarmup.warm("dark", dark: dark)
+            warmMaterial(dark: dark)
             guard let environment else { return }
             let media = PeerCallMedia()
             guard let controller = LoomScreens.controller("call.peer", environment: environment, native: ["media": media]) as? LoomScreenController else { return }
             withExtendedLifetime(media) {
-                controller.loadViewIfNeeded(NSRect(x: 0, y: 0, width: 720, height: 560))
-                let size = NSSize(width: 720, height: 560)
+                controller.loadViewIfNeeded(CGRect(x: 0, y: 0, width: 720, height: 560))
+                let size = CGSize(width: 720, height: 560)
                 media.update(PeerCallSurfaceUpdate(state: PeerCallState(), arguments: Arguments(openSettings: {}, addMembers: { _ in }), size: size, animated: false, videos: []))
                 controller.loomView?.updateNow()
                 onLoaded?(controller, media)

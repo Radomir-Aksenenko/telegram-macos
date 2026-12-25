@@ -95,8 +95,8 @@ struct CallFacts: LoomEncodableRecord {
 
     init(_ state: PeerCallState, size: CGSize, scale: Double, animated: Bool, appearance: PeerCallSurfaceAppearance, videos: [CallVideoRecord] = []) {
         let external = state.externalState
-        width = size.width
-        height = size.height
+        width = Double(size.width)
+        height = Double(size.height)
         backingScale = scale
         peer = state.peer.map(CallContact.init)
         callStatus = CallStatus(state)

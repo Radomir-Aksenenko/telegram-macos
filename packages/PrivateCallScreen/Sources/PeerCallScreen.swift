@@ -71,9 +71,9 @@ public final class PeerCallScreen {
     public init(external: PeerCallArguments, isConference: Bool) {
         self.external = external
         self.isConference = isConference
-        let size = isConference ? NSMakeSize(380, 600) : NSMakeSize(720, 560)
+        let size = isConference ? CGSize(width: 380, height: 600) : CGSize(width: 720, height: 560)
         self.screen = peerCallWindow(size)
-        self.presenter = PeerCallPresenter(frame: NSMakeRect(0, 0, size.width, size.height))
+        self.presenter = PeerCallPresenter(frame: CGRect(x: 0, y: 0, width: size.width, height: size.height))
         actionsDisposable.add(audioLevelDisposable)
         actionsDisposable.add(peerDisposable)
         actionsDisposable.add(stateDisposable)
@@ -101,7 +101,7 @@ public final class PeerCallScreen {
     }
 
     private func layoutContent() {
-        presenter.frame = NSMakeRect(0, 0, screen.frame.width, screen.frame.height)
+        presenter.frame = CGRect(x: 0, y: 0, width: screen.frame.width, height: screen.frame.height)
     }
 
     private func loadIfNeeded() {
@@ -260,7 +260,7 @@ public final class PeerCallScreen {
         }
 
         self.transitionSource = source
-        content.frame = NSMakeRect(0, 0, screen.frame.width, screen.frame.height)
+        content.frame = CGRect(x: 0, y: 0, width: screen.frame.width, height: screen.frame.height)
         self.layoutContent()
         self.isHostedInTransition = true
         self.updateWindowVisibility()
@@ -307,7 +307,7 @@ final class PeerCallPresenter {
 
     private var isWindowVisible: Bool = true
 
-    var frame: NSRect {
+    var frame: CGRect {
         didSet {
             if frame.size != oldValue.size {
                 layout()
@@ -315,7 +315,7 @@ final class PeerCallPresenter {
         }
     }
 
-    init(frame: NSRect) {
+    init(frame: CGRect) {
         self.frame = frame
     }
 
@@ -356,7 +356,7 @@ final class PeerCallPresenter {
         self.updateLayout(size: self.frame.size, animated: false)
     }
 
-    func updateLayout(size: NSSize, animated: Bool) {
+    func updateLayout(size: CGSize, animated: Bool) {
         guard let state = self.state, let arguments = self.arguments, let surface = self.loomSurface else {
             return
         }

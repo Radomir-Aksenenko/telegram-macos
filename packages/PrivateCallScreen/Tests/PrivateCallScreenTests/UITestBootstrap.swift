@@ -1,20 +1,33 @@
+#if canImport(AppKit)
 import AppKit
-import LoomAppKit; import Colors
+import LoomAppKit
+#endif
+import Colors
 import ColorPalette
 import ThemeSettings
 import InAppSettings
+import LoomCore
+import LoomUI
+import PlatformServices
 import TelegramTheme
 
 enum UITestBootstrap {
     private static let installed: Void = {
+        System.updateScaleFactor(2)
+        #if canImport(AppKit)
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
-        System.updateScaleFactor(2)
         System.liquidGlass = false
-        _ = TestStrings.loaded
         TestImages.registerNamedImages()
+        let image: (TelegramThemeImage) -> LoomImage = { LoomImage(TestImages.stub(String(describing: $0))) }
+        #else
+        let image: (TelegramThemeImage) -> LoomImage = { _ in
+            LoomImage(LoomPixelImage(width: 16, height: 16, bytesPerRow: 64, pixels: [UInt8](repeating: 0, count: 16 * 64))!, size: CGSize(width: 16, height: 16))
+        }
+        #endif
+        _ = TestStrings.loaded
         TelegramThemeHooks.install(TelegramThemeHooks(
-            image: { LoomImage(TestImages.stub(String(describing: $0))) },
+            image: image,
             icons: { generateIcons(from: $0, bubbled: $1) },
             setDefaultTheme: { _ in },
             liteMode: { .standart },
@@ -28,6 +41,7 @@ enum UITestBootstrap {
     }
 }
 
+#if canImport(AppKit)
 private enum TestImages {
     private static let namedImages: [NSImage] = ["Icon_SearchField", "Icon_SearchClear", "Icon_Quote", "Icon_Quote_Collapse", "Icon_Quote_Expand"].map { name in
         if let image = NSImage(named: name) {
@@ -52,3 +66,4 @@ private enum TestImages {
         }
     }
 }
+#endif

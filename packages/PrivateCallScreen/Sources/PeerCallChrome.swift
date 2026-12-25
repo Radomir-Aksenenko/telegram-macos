@@ -51,7 +51,7 @@ final class PeerCallChrome {
 
     func update(_ state: PeerCallState, arguments: Arguments, size: CGSize, animated: Bool, appearance: PeerCallSurfaceAppearance, videos: [CallVideoRecord] = []) {
         self.arguments = arguments
-        let next = CallFacts(state, size: size, scale: System.backingScale, animated: animated, appearance: appearance, videos: videos).loomValue
+        let next = CallFacts(state, size: size, scale: Double(System.backingScale), animated: animated, appearance: appearance, videos: videos).loomValue
         guard snapshot != next else { return }
         snapshot = next
         screen?.handle("callChanged", [next])
