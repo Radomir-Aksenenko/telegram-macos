@@ -1,0 +1,51 @@
+name: Verify Windows held-file wait fix
+
+on:
+  push:
+    branches: [ci/verify-win-lock]
+
+permissions:
+  contents: read
+
+env:
+  SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+        working-directory: clean checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: clean checkout
+          sparse-checkout: |
+            /packages/PlatformServices/
+          sparse-checkout-cone-mode: false
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Test SettingsCopyTests, SavedDefaultsTests, PlatformRegularFileTests
+        run: |
+          swift test -c release -Xswiftc -enable-testing -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH --package-path packages/PlatformServices --filter "SettingsCopyTests|SavedDefaultsTests|PlatformRegularFileTests"
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /packages/PlatformServices/
+            /packages/BoundedInflate/
+          sparse-checkout-cone-mode: false
+      - name: Test SettingsCopyTests, SavedDefaultsTests, PlatformRegularFileTests
+        run: |
+          docker pull --quiet "$SWIFT_IMAGE"
+          docker run --rm --network none --user $(id -u):$(id -g) --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE" swift test -c release -Xswiftc -enable-testing --package-path packages/PlatformServices --filter "SettingsCopyTests|SavedDefaultsTests|PlatformRegularFileTests"
