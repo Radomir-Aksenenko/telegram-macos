@@ -1,4 +1,6 @@
+#if canImport(AppKit)
 import AppKit
+#endif
 import Foundation
 import LoomCore
 import LoomPlugins
@@ -245,8 +247,16 @@ class StudioTestCase: XCTestCase {
     func texts(_ result: [String: Any]) -> [String] { result["texts"] as? [String] ?? [] }
 
     func png(_ result: [String: Any], file: StaticString = #filePath, line: UInt = #line) {
-        guard let path = result["png"] as? String, let image = NSImage(contentsOfFile: path) else { XCTFail("no capture in \(result)", file: file, line: line); return }
+        guard let path = result["png"] as? String else { XCTFail("no capture in \(result)", file: file, line: line); return }
+        #if canImport(AppKit)
+        guard let image = NSImage(contentsOfFile: path) else { XCTFail("no capture in \(result)", file: file, line: line); return }
         XCTAssertGreaterThan(image.size.width, 50, file: file, line: line)
+        #else
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)), data.count >= 24,
+              data.prefix(8) == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) else { XCTFail("no capture in \(result)", file: file, line: line); return }
+        let width = data[16..<20].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        XCTAssertGreaterThan(width, 50, file: file, line: line)
+        #endif
         XCTAssertGreaterThan((result["bytes"] as? Int) ?? 1000, 500, file: file, line: line)
     }
 

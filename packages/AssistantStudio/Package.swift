@@ -7,6 +7,12 @@ let portableOnly = Context.environment["LOOM_PORTABLE"] == "1"
 let portableOnly = true
 #endif
 
+#if os(Linux) || os(Windows)
+let toolsGallery: [Target.Dependency] = [.product(name: "LoomToolsGallery", package: "Loom")]
+#else
+let toolsGallery: [Target.Dependency] = []
+#endif
+
 let studioCore: Target = .target(name: "StudioCore", dependencies: [
     .product(name: "LoomDeveloperBridge", package: "LoomStore"),
     .product(name: "LoomAssetWire", package: "Loom"),
@@ -25,39 +31,15 @@ let studioCoreTests: Target = .testTarget(name: "StudioCoreTests", dependencies:
     .product(name: "LoomUI", package: "Loom")
 ])
 
-let package: Package
-if portableOnly {
-package = Package(
-    name: "AssistantStudio",
-    dependencies: [
-        .package(name: "Loom", path: "../Loom"),
-        .package(name: "LoomStore", path: "../LoomStore"),
-        .package(name: "LoomTelegramAPI", path: "../LoomTelegramAPI"),
-        .package(name: "PlatformServices", path: "../PlatformServices")
-    ],
-    targets: [
-        studioCore,
-        studioCoreTests,
-        .target(
-            name: "AssistantStudio",
-            path: "Sources/AssistantStudio/Portable"),
-        .testTarget(
-            name: "AssistantStudioTests",
-            dependencies: ["AssistantStudio"],
-            path: "Tests/AssistantStudioTests/Portable"),
-    ]
-)
-} else {
-package = Package(
+let package = Package(
     name: "AssistantStudio",
     platforms: [.macOS(.v10_13)],
     products: [
-        .library(name: "AssistantStudio", targets: ["AssistantStudio", "AssistantStudioEditor"]),
+        .library(name: "AssistantStudio", targets: portableOnly ? ["AssistantStudio"] : ["AssistantStudio", "AssistantStudioEditor"]),
         .executable(name: "assistant-guide", targets: ["AssistantStudioGuide"])
     ],
     dependencies: [
         .package(name: "PlatformServices", path: "../PlatformServices"),
-        .package(name: "PlatformMac", path: "../PlatformMac"),
         .package(path: "../Loom"),
         .package(path: "../LoomStore"),
         .package(path: "../LoomPlugins"),
@@ -65,7 +47,7 @@ package = Package(
         .package(path: "../LoomWidgets"),
         .package(path: "../LoomTelegramAPI"),
         .package(name: "LoomTelegram", path: "../LoomTelegram")
-    ],
+    ] + (portableOnly ? [] : [.package(name: "PlatformMac", path: "../PlatformMac")]),
     targets: [
         studioCore,
         studioCoreTests,
@@ -84,21 +66,10 @@ package = Package(
             .product(name: "LoomTelegramAPI", package: "LoomTelegramAPI"),
             .product(name: "LoomTelegram", package: "LoomTelegram"),
             .product(name: "LoomTelegramAddons", package: "LoomCompilerXPC")
-        ], exclude: ["Loom"], plugins: [.plugin(name: "LoomScreensPlugin", package: "LoomTelegram")]),
-        .target(name: "AssistantStudioEditor", dependencies: [
-            "AssistantStudio",
-            "StudioCore",
-            .product(name: "LoomCore", package: "Loom"),
-            .product(name: "LoomCompiler", package: "Loom"),
-            .product(name: "LoomUI", package: "Loom"),
-            .product(name: "LoomTools", package: "Loom"),
-            .product(name: "LoomPlugins", package: "LoomPlugins")
-        ]),
+        ] + toolsGallery, exclude: ["Loom"], plugins: [.plugin(name: "LoomScreensPlugin", package: "LoomTelegram")]),
         .executableTarget(name: "AssistantStudioGuide", dependencies: ["AssistantStudio"]),
         .testTarget(name: "AssistantStudioTests", dependencies: [
-            .product(name: "LoomAssetServer", package: "Loom"),
             "AssistantStudio",
-            "AssistantStudioEditor",
             "StudioCore",
             .product(name: "LoomCore", package: "Loom"),
             .product(name: "LoomCompiler", package: "Loom"),
@@ -110,9 +81,29 @@ package = Package(
             .product(name: "LoomStore", package: "LoomStore"),
             .product(name: "LoomTelegramAPI", package: "LoomTelegramAPI"),
             .product(name: "LoomTelegram", package: "LoomTelegram"),
-            .product(name: "PlatformMac", package: "PlatformMac"),
             .product(name: "PlatformServices", package: "PlatformServices")
-        ])
-    ]
+        ] + toolsGallery + (portableOnly ? [] : [
+            "AssistantStudioEditor",
+            .product(name: "LoomAssetServer", package: "Loom"),
+            .product(name: "PlatformMac", package: "PlatformMac"),
+        ]),
+        exclude: portableOnly ? [
+            "DeveloperBubbleDropTests.swift",
+            "DeveloperManifestPreparationTests.swift",
+            "DeveloperPanelUITests.swift",
+            "DeveloperSessionTests.swift",
+            "FailureTests.swift",
+            "LoomDeveloperEditorTests.swift",
+        ] : [])
+    ] + (portableOnly ? [] : [
+        .target(name: "AssistantStudioEditor", dependencies: [
+            "AssistantStudio",
+            "StudioCore",
+            .product(name: "LoomCore", package: "Loom"),
+            .product(name: "LoomCompiler", package: "Loom"),
+            .product(name: "LoomUI", package: "Loom"),
+            .product(name: "LoomTools", package: "Loom"),
+            .product(name: "LoomPlugins", package: "LoomPlugins")
+        ]),
+    ])
 )
-}
