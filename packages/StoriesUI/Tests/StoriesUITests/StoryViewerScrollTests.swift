@@ -1,15 +1,18 @@
-import AppKit
+import Colors
+import Foundation
+import FoundationUtils
+import InputDataUI
+import LoomCompiler
 import LoomCore
+import LoomSignalBridge
+import LoomTelegram
 import LoomUI
+import PlatformServices
 import XCTest
 @testable import StoriesUI
-import LoomTelegram
-import LoomCompiler
-import LoomAppKit; import FoundationUtils; import Colors
-import InputDataUI
 
 final class StoryViewerScrollTests: XCTestCase {
-    private func viewerView(_ data: LoomRecord, frame: NSRect) throws -> LoomView {
+    private func viewerView(_ data: LoomRecord, frame: CGRect) throws -> LoomView {
         let package = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let url = package.appendingPathComponent("Sources/StoriesUI/Loom/stories.viewer.loomb")
@@ -19,61 +22,63 @@ final class StoryViewerScrollTests: XCTestCase {
         return view
     }
 
-    private func scrollEvent(phase: Int64, dx: Int32, dy: Int32) throws -> NSEvent {
-        let scroll = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0))
-        scroll.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        scroll.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        scroll.location = CGPoint(x: 450, y: CGDisplayBounds(CGMainDisplayID()).height - 350)
-        return try XCTUnwrap(NSEvent(cgEvent: scroll))
-    }
-
     func testScrollFromNativeStoryContentReachesTheViewerDocument() throws {
-        let bounds = NSRect(x: 0, y: 0, width: 900, height: 700)
+        let bounds = CGRect(x: 0, y: 0, width: 900, height: 700)
         let data: LoomRecord = ["ready": .bool(true), "hasNextSlice": .bool(true), "viewportWidth": .int(900), "viewportHeight": .int(700), "contentWidth": .int(360)]
         let view = try viewerView(data, frame: bounds)
-        let page = NSView(frame: bounds)
-        let content = NSView(frame: NSRect(x: 270, y: 20, width: 360, height: 640))
+        let window = show(view)
+        let page = LoomHostView(frame: bounds)
+        let content = LoomHostView(frame: CGRect(x: 270, y: 20, width: 360, height: 640))
         page.addSubview(content)
         view.addSubview(page)
 
-        content.scrollWheel(with: try scrollEvent(phase: 1, dx: 0, dy: 15))
+        func sendScroll(phase: PlatformScrollPhase, dx: Int32, dy: Int32) throws {
+            let event = try window.makeScrollEvent(phase: phase, dx: dx, dy: dy)
+            #if canImport(AppKit)
+            content.scrollWheel(with: event.native()!)
+            #else
+            content.scrollWheel(with: event.loomEvent!)
+            #endif
+        }
+
+        try sendScroll(phase: .began, dx: 0, dy: 15)
         XCTAssertEqual(view.runtime.value(of: "swipeY")?.asDouble, 15)
-        content.scrollWheel(with: try scrollEvent(phase: 2, dx: 0, dy: -30))
+        try sendScroll(phase: .active, dx: 0, dy: -30)
         XCTAssertEqual(view.runtime.value(of: "swipeY")?.asDouble, 1)
-        content.scrollWheel(with: try scrollEvent(phase: 8, dx: 0, dy: 0))
+        try sendScroll(phase: .cancelled, dx: 0, dy: 0)
         XCTAssertEqual(view.runtime.value(of: "swipeY")?.asDouble, 0)
 
-        content.scrollWheel(with: try scrollEvent(phase: 1, dx: -30, dy: 0))
+        try sendScroll(phase: .began, dx: -30, dy: 0)
         XCTAssertEqual(view.runtime.value(of: "swipeX")?.asDouble, -30)
-        content.scrollWheel(with: try scrollEvent(phase: 2, dx: -90, dy: 0))
+        try sendScroll(phase: .active, dx: -90, dy: 0)
         XCTAssertEqual(view.runtime.value(of: "swipeX")?.asDouble, -120)
-        content.scrollWheel(with: try scrollEvent(phase: 4, dx: 0, dy: 0))
+        try sendScroll(phase: .ended, dx: 0, dy: 0)
         XCTAssertEqual(view.runtime.value(of: "swipeX")?.asDouble, 0)
     }
 
     func testOnlyTheNavigationBandsTakeHitsFromWiderNativeContent() throws {
         StoriesTestTheme.installWithApplication()
-        let bounds = NSRect(x: 0, y: 0, width: 900, height: 700)
+        let bounds = CGRect(x: 0, y: 0, width: 900, height: 700)
         let data: LoomRecord = ["viewportWidth": .int(900), "viewportHeight": .int(700), "contentWidth": .int(360)]
         let view = try viewerView(data, frame: bounds)
         let page = StoryListView(size: bounds.size)
         view.addSubview(page.container)
-        page.container.frame = NSRect(x: 240, y: 14, width: 420, height: 680)
-        let nativeControl = NSButton(frame: page.container.bounds)
+        page.container.frame = CGRect(x: 240, y: 14, width: 420, height: 680)
+        let nativeControl = LoomHostView(frame: page.container.bounds)
         page.container.addSubview(nativeControl)
         StoryListView.routeStageHits(in: view, pages: { [page] }, passes: { [weak view] windowPoint in
             guard let view else { return false }
             return StoryViewerLoomLibrary.navigationTakesHit(at: view.convert(windowPoint, from: nil), in: view)
         })
 
-        let left = NSPoint(x: 250, y: 350)
-        let right = NSPoint(x: 650, y: 350)
+        let left = CGPoint(x: 250, y: 350)
+        let right = CGPoint(x: 650, y: 350)
         XCTAssertTrue(view.hitTest(left) === view)
         XCTAssertTrue(view.hitTest(right) === view)
-        for point in [NSPoint(x: 250, y: 40), NSPoint(x: 650, y: 650), NSPoint(x: 450, y: 350)] {
+        for point in [CGPoint(x: 250, y: 40), CGPoint(x: 650, y: 650), CGPoint(x: 450, y: 350)] {
             XCTAssertTrue(view.hitTest(point) === nativeControl)
         }
-        XCTAssertTrue(view.hitTest(NSPoint(x: 100, y: 690)) === view)
+        XCTAssertTrue(view.hitTest(CGPoint(x: 100, y: 690)) === view)
 
         for overlay in ["isInputFocused", "hasReactions"] {
             var updated = data
@@ -89,18 +94,18 @@ final class StoryViewerScrollTests: XCTestCase {
         StoriesTestTheme.installWithApplication()
         let loomTheme = LoomTheme(colors: [:], isDark: false)
         InputDataUIHooks.install(InputDataUIHooks(
-            mainWindow: { Window(contentRect: .zero, styleMask: [], backing: .buffered, defer: false) },
+            mainWindow: { TestWindow.make(rect: .zero) },
             loomEnvironment: { _ in LoomUIEnvironment { LoomUIContext(theme: loomTheme, localize: { $0 }) } }
         ))
-        let bounds = NSRect(x: 0, y: 0, width: 900, height: 700)
+        let bounds = CGRect(x: 0, y: 0, width: 900, height: 700)
         let data: LoomRecord = ["viewportWidth": .int(900), "viewportHeight": .int(700), "contentWidth": .int(360)]
         let view = try viewerView(data, frame: bounds)
         let page = StoryListView(size: bounds.size)
         view.addSubview(page.container)
         page.container.frame = bounds.offsetBy(dx: 0, dy: 20)
         page.updateLayout()
-        let rect = NSRect(x: 20, y: 200, width: 300, height: 300)
-        let overlay = View(frame: rect)
+        let rect = CGRect(x: 20, y: 200, width: 300, height: 300)
+        let overlay = LoomHostView(frame: rect)
         page.overlaySurface()?.addSubview(overlay)
         XCTAssertTrue(overlay.isDescendant(of: page.container))
         XCTAssertGreaterThan(page.containerBox.minX, rect.minX)
@@ -111,19 +116,19 @@ final class StoryViewerScrollTests: XCTestCase {
         XCTAssertNotEqual(page.containerBox.minX, narrowBox.minX)
         XCTAssertEqual(view.convert(overlay.bounds, from: overlay), rect)
 
-        page.container.setFrameOrigin(NSPoint(x: 0, y: 60))
+        page.container.setFrameOrigin(CGPoint(x: 0, y: 60))
         XCTAssertEqual(view.convert(overlay.bounds, from: overlay), rect.offsetBy(dx: 0, dy: 40))
 
-        let panel = NSButton(frame: rect)
+        let panel = LoomHostView(frame: rect)
         page.overlaySurface()?.addSubview(panel)
         var passes = false
         StoryListView.routeStageHits(in: view, pages: { [page] }, passes: { _ in passes })
-        let outside = NSPoint(x: 30, y: 400)
+        let outside = CGPoint(x: 30, y: 400)
         XCTAssertTrue(view.hitTest(outside) === panel)
         passes = true
         XCTAssertTrue(view.hitTest(outside) === view)
         passes = false
-        XCTAssertFalse(view.hitTest(NSPoint(x: 600, y: 600))?.isDescendant(of: panel) ?? false)
+        XCTAssertFalse(view.hitTest(CGPoint(x: 600, y: 600))?.isDescendant(of: panel) ?? false)
     }
 
     func testContentPlacementCentersTheNativeContainerWithoutAWindow() {

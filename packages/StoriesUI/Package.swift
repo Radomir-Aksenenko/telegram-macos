@@ -9,21 +9,22 @@ let portableOnly = Context.environment["LOOM_PORTABLE"] == "1"
 let portableOnly = true
 #endif
 
+let windowsStack: LinkerSetting = .unsafeFlags(["-Xlinker", "/STACK:8388608"], .when(platforms: [.windows]))
 let creationPackages = ["InputView", "SharedCore", "TelegramTheme", "TelegramUtils"]
 let rules: [Target] = [
     .target(name: "StoryViewerPolicy"),
     .testTarget(name: "StoryViewerPolicyTests", dependencies: ["StoryViewerPolicy"]),
     .target(name: "StoryRules", dependencies: [.product(name: "LoomCore", package: "Loom"), "PlatformServices"]),
     .testTarget(name: "StoryRulesTests", dependencies: ["StoryRules", .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomCore", package: "Loom")],
-                linkerSettings: [.unsafeFlags(["-Xlinker", "/STACK:8388608"], .when(platforms: [.windows]))]),
+                linkerSettings: [windowsStack]),
 ]
-let macOnlyTests = ["StoryExportDrawingTests.swift", "StoryStillVideoMacTests.swift"]
+let macOnlyTests = ["StoryStillVideoMacTests.swift"]
 let creation: [Target] = [
     .target(name: "StoryCreation", dependencies: [
         "StoryRules", .product(name: "LoomCore", package: "Loom"), .product(name: "LoomUI", package: "Loom"), .product(name: "PlatformServices", package: "PlatformServices"),
     ] + creationPackages.map { .product(name: $0, package: $0) }),
     .testTarget(name: "StoryCreationTests", dependencies: [
-        "StoryCreation", .product(name: "LoomCore", package: "Loom"), .product(name: "PlatformServices", package: "PlatformServices"),
+        "StoryCreation", .product(name: "LoomCore", package: "Loom"), .product(name: "LoomUI", package: "Loom"), .product(name: "PlatformServices", package: "PlatformServices"),
     ] + (["InputView", "SharedCore", "TelegramUtils"] + (portableOnly ? [] : ["LoomAppKit"])).map { .product(name: $0, package: $0) }, exclude: portableOnly ? macOnlyTests : []),
 ]
 let shared: [Package.Dependency] = [.package(name: "Loom", path: "../Loom"), .package(name: "PlatformServices", path: "../PlatformServices")]
@@ -38,8 +39,7 @@ let screenPackages = [
     "LottiePlayer", "TelegramMediaImages", "TelegramMedia", "ChatCore", "ChatModeTypes", "ChatHistoryModel", "TelegramCallsCore",
 ]
 let macOnlyScreenTests = [
-    "StoriesMacTestSupport.swift", "StoryCaptionAccessibilityTests.swift", "StoryMorphTests.swift", "StorySharingTests.swift", "StoryViewerLoomMenusTests.swift",
-    "StoryViewerScrollTests.swift", "StoryViewerWiringTests.swift", "StoryVolumeLoomMenuTests.swift",
+    "StoryMorphMacTests.swift",
 ]
 let systemPackages: [Package.Dependency] = portableOnly
     ? [.package(name: "TelegramEngine", path: engine), .package(name: "Strings", path: "../Strings"), .package(name: "FoundationUtils", path: "../FoundationUtils")]
@@ -48,7 +48,7 @@ let screens: [Target] = [
     .target(name: "StoryContent", dependencies: [.product(name: "ChatPermissions", package: "ChatModeTypes"), .product(name: "LoomCore", package: "Loom")] + content),
     .testTarget(name: "StoryContentTests", dependencies: [
         "StoryContent", .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomCore", package: "Loom"),
-    ] + content + (portableOnly ? engineTests : [])),
+    ] + content + (portableOnly ? engineTests : []), linkerSettings: [windowsStack]),
     .target(
         name: "StoriesUI",
         dependencies: [
@@ -65,10 +65,12 @@ let screens: [Target] = [
         dependencies: [
             "StoriesUI", "StoryContent", .product(name: "InputView", package: "InputView"), .product(name: "PlatformServices", package: "PlatformServices"),
             .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomCore", package: "Loom"), .product(name: "LoomUI", package: "Loom"), .product(name: "LoomTelegram", package: "LoomTelegram"),
-        ] + (["FeatureNavigation", "ChatCore", "SharedCore", "TelegramContext", "ChatModeTypes", "InputDataUI", "TelegramTheme", "InputTextView"] + (portableOnly ? [] : ["LoomAppKit"]))
-            .map { .product(name: $0, package: $0) },
+        ] + (["FeatureNavigation", "ChatCore", "SharedCore", "TelegramContext", "ChatModeTypes", "InputDataUI", "TelegramTheme", "InputTextView"] + (portableOnly ? ["Strings", "FoundationUtils"] : ["LoomAppKit"]))
+            .map { .product(name: $0, package: $0) }
+            + (portableOnly ? [.product(name: "Colors", package: "Strings"), .product(name: "LoomSignalBridge", package: "SharedCore")] + engineModules : []),
         path: "Tests/StoriesUITests",
-        exclude: portableOnly ? macOnlyScreenTests : []),
+        exclude: portableOnly ? macOnlyScreenTests : [],
+        linkerSettings: [windowsStack]),
 ]
 
 let package = Package(

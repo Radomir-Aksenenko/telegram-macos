@@ -1,9 +1,8 @@
 import XCTest
-import Cocoa
 import SwiftSignalKit
 import Postbox
 import TelegramCore
-import LoomAppKit; import FoundationUtils; import Colors
+import LoomUI; import FoundationUtils; import Colors
 import TelegramTheme
 @testable import StoriesUI
 @testable import StoryContent
@@ -11,22 +10,9 @@ import TelegramTheme
 final class StorySharingTests: XCTestCase {
     private let ownerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(100))
 
-    private static let retainedImages: [NSImage] = {
-        return ["Icon_SearchField", "Icon_SearchClear", "Icon_Quote", "Icon_Quote_Collapse", "Icon_Quote_Expand"].map { name in
-            if let image = NSImage(named: name) {
-                return image
-            }
-            let image = StoriesTestTheme.image.copy() as! NSImage
-            _ = image.setName(name)
-            return image
-        }
-    }()
-
     override func setUp() {
         super.setUp()
-        _ = NSApplication.shared
-        NSApp.setActivationPolicy(.accessory)
-        _ = StorySharingTests.retainedImages
+        StoriesTestSupport.registerThemeImages()
         StoriesTestTheme.installWithApplication()
     }
 
@@ -39,10 +25,10 @@ final class StorySharingTests: XCTestCase {
     }
 
     func testSkippingAnUnreadyStoryKeepsOnlyTheLastDisplayedMediaUntilItsReplacementIsReady() {
-        let size = NSMakeSize(600, 700)
+        let size = CGSize(width: 600, height: 700)
         let viewer = StoryListView(size: size)
-        let host = NSView(frame: size.bounds)
-        let controls = NSView(frame: host.bounds)
+        let host = LoomHostView(frame: CGRect(origin: .zero, size: size))
+        let controls = LoomHostView(frame: host.bounds)
         host.addSubview(controls)
         let first = DeferredStory(frame: host.bounds)
         host.addSubview(first.surface)
@@ -137,10 +123,10 @@ final class StorySharingTests: XCTestCase {
     func testListTransitionUsesTheFocusedAuthorsTileOnOpenAndClose() {
         let group = PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(101))
         let message = MessageId(peerId: group, namespace: 0, id: 33)
-        let groupTile = NSView(frame: NSRect(x: 12, y: 20, width: 90, height: 120))
-        let authorTile = NSView(frame: NSRect(x: 104, y: 20, width: 90, height: 120))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 180), styleMask: .borderless, backing: .buffered, defer: false)
-        guard let host = window.contentView else { return XCTFail() }
+        let groupTile = LoomHostView(frame: CGRect(x: 12, y: 20, width: 90, height: 120))
+        let authorTile = LoomHostView(frame: CGRect(x: 104, y: 20, width: 90, height: 120))
+        let window = TestWindow.make(rect: CGRect(x: 0, y: 0, width: 240, height: 180))
+        let host = window.hostRoot
         host.addSubview(groupTile)
         host.addSubview(authorTile)
         let source = story(id: 7)
@@ -151,11 +137,11 @@ final class StorySharingTests: XCTestCase {
             return ObjectIdentifier(peerId == ownerId ? authorTile : groupTile)
         }), groupId: group, focused: { focused })
 
-        func endpoint() -> NSRect? {
+        func endpoint() -> CGRect? {
             guard let slot = transition?.transitionSlot?(group, message, 7), let tile = host.subviews.first(where: { ObjectIdentifier($0) == slot }) else { return nil }
             return StoryMorphEndpoint.resolve(tile, in: host)?.shape.rect
         }
-        defer { window.orderOut(nil) }
+        defer { window.close() }
         XCTAssertEqual(endpoint(), authorTile.frame)
         focused = story(id: 7)
         XCTAssertEqual(endpoint(), groupTile.frame)
